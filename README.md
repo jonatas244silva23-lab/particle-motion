@@ -23,6 +23,13 @@ particle-motion/
 
 ## Como executar
 
+> ⚠️ **Não abra o `frontend/index.html` direto com dois cliques** (arquivo `file://`): o navegador bloqueia os módulos e o site fica preto. O jeito certo é rodar o servidor abaixo e abrir **http://localhost:3000**. Também precisa de internet na primeira abertura (o Three.js vem de CDN).
+
+### Jeito mais fácil no PC
+
+- **Windows:** instale o Node.js LTS (https://nodejs.org), depois dê dois cliques em **`abrir-no-pc.bat`** — ele sobe o servidor e abre o navegador sozinho.
+- **Linux/Mac:** rode `./abrir-no-pc.sh` no terminal.
+
 ### Windows (Visual Studio Code)
 
 1. Instale o Node.js LTS (https://nodejs.org) e o Visual Studio Code.
