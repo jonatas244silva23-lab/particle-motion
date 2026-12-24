@@ -1,0 +1,15 @@
+{
+  "name": "particle-motion",
+  "version": "1.0.0",
+  "description": "Partículas douradas em Three.js que formam o texto digitado.",
+  "private": true,
+  "main": "backend/server.js",
+  "scripts": {
+    "start": "node backend/server.js",
+    "dev": "node --watch backend/server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

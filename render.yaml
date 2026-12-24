@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: particle-motion
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOSTING
+        value: render
+      # Quando tiver domínio, troque o valor abaixo (ou edite no painel do Render).
+      - key: DOMAIN
+        value: localhost

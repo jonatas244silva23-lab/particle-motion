@@ -1,0 +1,666 @@
+import * as THREE from "three";
+
+/* =====================================================================
+   PARTICLE MOTION
+   Milhares de partículas douradas que flutuam e formam o texto digitado.
+   Toda a simulação roda no navegador (CPU para a física, GPU para desenhar).
+   ===================================================================== */
+
+const DEFAULTS = {
+  projectName: "PARTICLE MOTION",
+  domain: "localhost",
+  url: "",
+  particles: { desktop: 28000, mobile: 12000 },
+};
+
+const $ = (id) => document.getElementById(id);
+const canvas = $("scene");
+const form = $("form");
+const input = $("text");
+const clearBtn = $("clear");
+const titleEl = $("title");
+const hintEl = $("hint");
+
+const isTouch = matchMedia("(pointer: coarse)").matches || navigator.maxTouchPoints > 0;
+const isMobile = isTouch || Math.min(innerWidth, innerHeight) < 700;
+
+/* O backend é opcional: se /api/config não responder (ex.: site estático),
+   usa os valores padrão e tudo continua funcionando. */
+async function loadConfig() {
+  try {
+    const res = await fetch("/api/config", { cache: "no-store" });
+    if (!res.ok) throw new Error("sem config");
+    const data = await res.json();
+    return { ...DEFAULTS, ...data, particles: { ...DEFAULTS.particles, ...(data.particles || {}) } };
+  } catch {
+    return DEFAULTS;
+  }
+}
+
+loadConfig().then(start);
+
+function start(cfg) {
+  document.title = cfg.projectName;
+  titleEl.textContent = cfg.projectName;
+  if (cfg.domain && cfg.domain !== "localhost" && cfg.url) {
+    const link = document.createElement("link");
+    link.rel = "canonical";
+    link.href = cfg.url;
+    document.head.appendChild(link);
+  }
+
+  const N = Math.max(1000, isMobile ? cfg.particles.mobile : cfg.particles.desktop);
+  const AMBIENT_EVERY = 10;                       // 1 em cada 10 partículas fica solta ao redor do texto
+  const M = N - Math.floor(N / AMBIENT_EVERY);    // partículas que formam o texto
+
+  /* ---------------------------- Renderer ---------------------------- */
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+  } catch (err) {
+    $("fallback").hidden = false;
+    return;
+  }
+  let dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.75 : 2);
+  renderer.setPixelRatio(dpr);
+  renderer.setClearColor(0x000000, 1);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 100);
+  const CAM_Z = 14;
+  camera.position.set(0, 0, CAM_Z);
+
+  let W = innerWidth, H = innerHeight;
+  let visW = 1, visH = 1;   // tamanho visível (unidades do mundo) no plano z = 0
+  let R = 1;                // raio da nuvem
+
+  function measure() {
+    W = innerWidth;
+    H = innerHeight;
+    renderer.setSize(W, H, false);
+    camera.aspect = W / H;
+    camera.updateProjectionMatrix();
+    visH = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * CAM_Z;
+    visW = visH * camera.aspect;
+    R = Math.min(visW, visH) * 0.42;
+  }
+  measure();
+
+  /* --------------------------- Partículas --------------------------- */
+  const pos = new Float32Array(N * 3);
+  const vel = new Float32Array(N * 3);
+  const tgt = new Float32Array(N * 3);
+  const active = new Uint8Array(N);          // 1 = indo para / parada no alvo do texto
+  const startAt = new Float32Array(N);       // instante em que começa a ir ao alvo
+  const seed = new Float32Array(N);
+  const glow = new Float32Array(N);          // 0 = nuvem (mais fraca), 1 = texto (mais brilhante)
+  const aSize = new Float32Array(N);
+  const aColor = new Float32Array(N * 3);
+
+  const PALETTE = [
+    [1.0, 0.83, 0.38],
+    [1.0, 0.72, 0.2],
+    [1.0, 0.92, 0.62],
+    [0.86, 0.6, 0.14],
+  ];
+
+  for (let i = 0; i < N; i++) {
+    // posição inicial: dentro de uma esfera
+    let x, y, z;
+    do {
+      x = Math.random() * 2 - 1;
+      y = Math.random() * 2 - 1;
+      z = Math.random() * 2 - 1;
+    } while (x * x + y * y + z * z > 1);
+    pos[i * 3] = x * R;
+    pos[i * 3 + 1] = y * R;
+    pos[i * 3 + 2] = z * R;
+
+    seed[i] = Math.random();
+    const r = Math.random();
+    aSize[i] = 1.2 + r * r * 2.2;
+    const c = PALETTE[(Math.random() * PALETTE.length) | 0];
+    const v = 0.85 + Math.random() * 0.15;
+    aColor[i * 3] = c[0] * v;
+    aColor[i * 3 + 1] = c[1] * v;
+    aColor[i * 3 + 2] = c[2] * v;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  const posAttr = new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage);
+  const glowAttr = new THREE.BufferAttribute(glow, 1).setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute("position", posAttr);
+  geometry.setAttribute("aGlow", glowAttr);
+  geometry.setAttribute("aSize", new THREE.BufferAttribute(aSize, 1));
+  geometry.setAttribute("aSeed", new THREE.BufferAttribute(seed, 1));
+  geometry.setAttribute("aColor", new THREE.BufferAttribute(aColor, 3));
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uPR: { value: dpr },
+      uSize: { value: isMobile ? 0.9 : 1.0 },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aSize;
+      attribute float aSeed;
+      attribute float aGlow;
+      attribute vec3 aColor;
+      uniform float uTime;
+      uniform float uPR;
+      uniform float uSize;
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float tw = 0.75 + 0.25 * sin(uTime * (1.5 + aSeed * 2.0) + aSeed * 50.0);
+        float depth = clamp(1.15 - (-mv.z - 10.0) / 20.0, 0.4, 1.0);
+        gl_PointSize = aSize * uSize * uPR * (14.0 / -mv.z) * (0.9 + 0.3 * aGlow);
+        vColor = aColor;
+        vAlpha = mix(0.5, 0.95, aGlow) * tw * depth;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - 0.5);
+        if (d > 0.5) discard;
+        float a = smoothstep(0.5, 0.05, d);
+        gl_FragColor = vec4(vColor, a * vAlpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  const THEMES = {
+    gold:    { css: "#ffcb5c", soft: "rgba(255,203,92,.35)", faint: "rgba(255,203,92,.14)",
+               palette: [[1,.83,.38],[1,.72,.2],[1,.92,.62],[.86,.6,.14]] },
+    purple:  { css: "#b388ff", soft: "rgba(179,136,255,.35)", faint: "rgba(179,136,255,.14)",
+               palette: [[.72,.53,1],[.55,.35,1],[.85,.72,1],[.45,.25,.9]] },
+    crimson: { css: "#ff3355", soft: "rgba(255,51,85,.35)", faint: "rgba(255,51,85,.14)",
+               palette: [[1,.2,.33],[.85,.08,.2],[1,.5,.55],[.65,.05,.15]] },
+    cyan:    { css: "#33ddff", soft: "rgba(51,221,255,.35)", faint: "rgba(51,221,255,.14)",
+               palette: [[.2,.87,1],[.1,.65,1],[.65,.95,1],[.05,.45,.85]] },
+    green:   { css: "#33ff99", soft: "rgba(51,255,153,.35)", faint: "rgba(51,255,153,.14)",
+               palette: [[.2,1,.6],[.1,.85,.45],[.65,1,.8],[.05,.65,.35]] },
+  };
+  let currentTheme = "gold";
+  function applyTheme(name) {
+    const th = THEMES[name] || THEMES.gold;
+    currentTheme = THEMES[name] ? name : "gold";
+    for (let i = 0; i < N; i++) {
+      const c = th.palette[(Math.random() * th.palette.length) | 0];
+      const v = 0.85 + Math.random() * 0.15;
+      aColor[i*3] = c[0]*v; aColor[i*3+1] = c[1]*v; aColor[i*3+2] = c[2]*v;
+    }
+    geometry.attributes.aColor.needsUpdate = true;
+    const root = document.documentElement.style;
+    root.setProperty("--gold", th.css);
+    root.setProperty("--gold-soft", th.soft);
+    root.setProperty("--gold-faint", th.faint);
+    document.querySelectorAll(".dot").forEach(d => d.classList.toggle("active", d.dataset.theme === currentTheme));
+  }
+
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  scene.add(points);
+
+  /* ------------------- Texto -> pontos-alvo (canvas 2D) ------------------- */
+  const sampler = document.createElement("canvas");
+  const sctx = sampler.getContext("2d", { willReadFrequently: true });
+  const FONT_FAMILY = '"Inter", "Segoe UI", Roboto, Arial, sans-serif';
+  const MAX_LINE_PX = 1400;
+
+  function wrapLines(text, size) {
+    sctx.font = `800 ${size}px ${FONT_FAMILY}`;
+    const lines = [];
+    let current = "";
+    for (const word of text.split(" ")) {
+      const test = current ? current + " " + word : word;
+      if (sctx.measureText(test).width <= MAX_LINE_PX || !current) {
+        current = test;
+      } else {
+        lines.push(current);
+        current = word;
+      }
+    }
+    if (current) lines.push(current);
+    let widest = 0;
+    for (const l of lines) widest = Math.max(widest, sctx.measureText(l).width);
+    return { lines, widest };
+  }
+
+  /** Gera os alvos 3D (em unidades do mundo) para o texto informado. */
+  function buildLayout(raw) {
+    const text = raw.trim().replace(/\s+/g, " ");
+    if (!text) return null;
+
+    const maxLines = isMobile ? 4 : 3;
+    let size = 220;
+    let wrapped = wrapLines(text, size);
+    while ((wrapped.lines.length > maxLines || wrapped.widest > MAX_LINE_PX) && size > 28) {
+      size = Math.floor(size * 0.92);
+      wrapped = wrapLines(text, size);
+    }
+
+    const pad = 40;
+    const lineH = Math.round(size * 1.18);
+    const cw = Math.min(4096, Math.ceil(wrapped.widest) + pad * 2);
+    const ch = Math.min(4096, wrapped.lines.length * lineH + pad * 2);
+    sampler.width = cw;
+    sampler.height = ch;
+
+    sctx.clearRect(0, 0, cw, ch);
+    sctx.font = `800 ${size}px ${FONT_FAMILY}`;
+    sctx.fillStyle = "#fff";
+    sctx.textAlign = "center";
+    sctx.textBaseline = "middle";
+    wrapped.lines.forEach((line, i) => sctx.fillText(line, cw / 2, pad + (i + 0.5) * lineH));
+
+    const data = sctx.getImageData(0, 0, cw, ch).data;
+    const lit = new Uint32Array(cw * ch);
+    let L = 0;
+    let minX = cw, maxX = 0, minY = ch, maxY = 0;
+    for (let y = 0; y < ch; y++) {
+      for (let x = 0; x < cw; x++) {
+        if (data[(y * cw + x) * 4 + 3] > 140) {
+          lit[L++] = y * cw + x;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (L === 0) return null; // só espaços/símbolos sem forma visível
+
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const wpx = Math.max(1, maxX - minX);
+    const hpx = Math.max(1, maxY - minY);
+    const scale = Math.min((visW * 0.84) / wpx, (visH * 0.5) / hpx);
+    const depth = visH * 0.05;
+
+    // escolhe M pixels (sem repetir se houver pixels de sobra; com repetição + jitter se faltarem)
+    if (L > M) {
+      for (let i = 0; i < M; i++) {
+        const j = i + ((Math.random() * (L - i)) | 0);
+        const tmp = lit[i];
+        lit[i] = lit[j];
+        lit[j] = tmp;
+      }
+    }
+
+    const tg = new Float32Array(M * 3);
+    for (let k = 0; k < M; k++) {
+      const idx = lit[L > M ? k : k % L];
+      const px = (idx % cw) + (Math.random() - 0.5) * 1.6;
+      const py = ((idx / cw) | 0) + (Math.random() - 0.5) * 1.6;
+      tg[k * 3] = (px - cx) * scale;
+      tg[k * 3 + 1] = -(py - cy) * scale;
+      tg[k * 3 + 2] = (Math.random() - 0.5) * depth;
+    }
+    return { tg };
+  }
+
+  /** Distribui os alvos entre as partículas (ordenando por X para voos mais limpos). */
+  function assign(layout, t, maxDelay) {
+    const { tg } = layout;
+
+    const order = new Uint32Array(N);
+    for (let i = 0; i < N; i++) order[i] = i;
+    order.sort((a, b) => pos[a * 3] - pos[b * 3]);
+
+    const tOrder = new Uint32Array(M);
+    for (let i = 0; i < M; i++) tOrder[i] = i;
+    tOrder.sort((a, b) => tg[a * 3] - tg[b * 3]);
+
+    let k = 0;
+    for (let r = 0; r < N; r++) {
+      const p = order[r];
+      if (r % AMBIENT_EVERY === AMBIENT_EVERY - 1) {
+        active[p] = 0; // fica solta
+        continue;
+      }
+      const target = tOrder[k++];
+      tgt[p * 3] = tg[target * 3];
+      tgt[p * 3 + 1] = tg[target * 3 + 1];
+      tgt[p * 3 + 2] = tg[target * 3 + 2];
+      startAt[p] = t + Math.random() * maxDelay;
+      active[p] = 1;
+    }
+  }
+
+  /** Explosão: solta as partículas e dá um empurrão em direções aleatórias. */
+  function burst(strength) {
+    for (let i = 0; i < N; i++) {
+      active[i] = 0;
+      let x, y, z, d;
+      do {
+        x = Math.random() * 2 - 1;
+        y = Math.random() * 2 - 1;
+        z = Math.random() * 2 - 1;
+        d = x * x + y * y + z * z;
+      } while (d > 1 || d < 0.01);
+      const inv = 1 / Math.sqrt(d);
+      const speed = R * strength * (0.5 + Math.random());
+      vel[i * 3] += x * inv * speed;
+      vel[i * 3 + 1] += y * inv * speed;
+      vel[i * 3 + 2] += z * inv * speed;
+    }
+  }
+
+  /* ---------------------- Estado e controles de texto ---------------------- */
+  let clock = 0;               // tempo atual da animação (s)
+  let currentText = "";
+  let pending = null;          // { layout, at } aguardando o fim da "explosão"
+
+  /** Forma o texto. live = true: acompanha a digitação, sem explosão (fluido a cada letra). */
+  function formText(raw, live = false) {
+    const text = raw.trim();
+    if (!text) return clearText();
+    if (live && text === currentText) return;
+    const layout = buildLayout(text);
+    if (!layout) return clearText();
+    currentText = text;
+    hintEl.classList.add("hidden");
+    if (live) {
+      pending = null;
+      assign(layout, clock, 0.25);               // as partículas fluem direto para o novo texto
+    } else {
+      burst(1.1);                                // 1) desfaz o que existia
+      pending = { layout, at: clock + 0.38 };    // 2) depois forma o novo texto
+    }
+  }
+
+  function clearText() {
+    currentText = "";
+    pending = null;
+    burst(0.7);
+  }
+
+  // Forma o texto enquanto o usuário digita (pequeno atraso para não recalcular a cada tecla).
+  let typeTimer = 0;
+  input.addEventListener("input", () => {
+    clearTimeout(typeTimer);
+    typeTimer = setTimeout(() => formText(input.value, true), 90);
+  });
+
+  // Enter só fecha o teclado no celular, para ver o resultado.
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    clearTimeout(typeTimer);
+    formText(input.value, true);
+    input.blur();
+  });
+
+  clearBtn.addEventListener("click", () => {
+    clearTimeout(typeTimer);
+    input.value = "";
+    clearText();
+    if (!isTouch) input.focus();
+  });
+
+  /* ---------------- Ferramentas: tema, foto, link, tela cheia ---------------- */
+  let toastTimer = 0;
+  function toast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 2200);
+  }
+
+  document.querySelectorAll(".dot").forEach(d =>
+    d.addEventListener("click", () => { applyTheme(d.dataset.theme); burst(0.35); }));
+
+  const PHRASES = ["ZUKI", "SATANO", "PARTICLE MOTION", "FELIZ NATAL", "2027", "SONHE GRANDE",
+                   "NUNCA DESISTA", "MODO DEV", "TERMUX DO ZERO", "BOA NOITE"];
+  function setText(text) {
+    input.value = text;
+    formText(text);
+    lastTouch = clock;
+    demoOn = false;
+  }
+  document.querySelectorAll(".chips [data-text]").forEach(b =>
+    b.addEventListener("click", () => setText(b.dataset.text)));
+  $("random").addEventListener("click", () =>
+    setText(PHRASES[(Math.random() * PHRASES.length) | 0]));
+
+  $("shot").addEventListener("click", () => {
+    renderer.render(scene, camera);
+    const a = document.createElement("a");
+    a.download = "particle-motion.png";
+    a.href = canvas.toDataURL("image/png");
+    a.click();
+    toast("Imagem baixada \uD83D\uDCF8");
+  });
+
+  $("share").addEventListener("click", async () => {
+    const url = new URL(location.href);
+    url.search = "";
+    if (currentText) url.searchParams.set("t", currentText);
+    if (currentTheme !== "gold") url.searchParams.set("tema", currentTheme);
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      toast("Link copiado! Cola onde quiser \uD83D\uDD17");
+    } catch {
+      toast(url.toString());
+    }
+  });
+
+  $("full").addEventListener("click", () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen?.();
+  });
+
+  // Clique duplo / toque duplo: explode e forma o texto de novo
+  canvas.addEventListener("dblclick", () => {
+    burst(1.4);
+    if (currentText) {
+      const layout = buildLayout(currentText);
+      if (layout) pending = { layout, at: clock + 0.45 };
+    }
+  });
+
+  /* Modo demonstração: parado por alguns segundos, o site mostra frases sozinho */
+  let lastTouch = 0;
+  let demoOn = true;
+  let demoIdx = 0;
+  let nextDemo = 5;
+  window.addEventListener("pointerdown", () => { lastTouch = clock; }, { passive: true });
+  input.addEventListener("input", () => { demoOn = false; lastTouch = clock; });
+
+  // Permite abrir direto com ?t=Texto (útil para testar)
+  const params = new URLSearchParams(location.search);
+  if (params.get("tema")) applyTheme(params.get("tema"));
+  const initial = params.get("t");
+  if (initial) demoOn = false;
+  if (initial) {
+    input.value = initial.slice(0, 60);
+    setTimeout(() => formText(initial), 400);
+  }
+
+  /* ------------------------- Mouse / toque ------------------------- */
+  const pointer = { nx: 0, ny: 0, active: false };
+  const mouseWorld = new THREE.Vector3();
+  const near = new THREE.Vector3();
+  const far = new THREE.Vector3();
+
+  function setPointer(e) {
+    pointer.nx = (e.clientX / innerWidth) * 2 - 1;
+    pointer.ny = -((e.clientY / innerHeight) * 2 - 1);
+    pointer.active = true;
+  }
+  window.addEventListener("pointermove", setPointer, { passive: true });
+  window.addEventListener("pointerdown", setPointer, { passive: true });
+  window.addEventListener("pointerup", (e) => { if (e.pointerType !== "mouse") pointer.active = false; });
+  window.addEventListener("pointercancel", () => { pointer.active = false; });
+  document.documentElement.addEventListener("mouseleave", () => { pointer.active = false; });
+
+  function updateMouseWorld() {
+    near.set(pointer.nx, pointer.ny, -1).unproject(camera);
+    far.set(pointer.nx, pointer.ny, 1).unproject(camera);
+    const dz = far.z - near.z;
+    const k = Math.abs(dz) > 1e-6 ? -near.z / dz : 0;
+    mouseWorld.set(near.x + (far.x - near.x) * k, near.y + (far.y - near.y) * k, 0);
+  }
+
+  /* ----------------------------- Resize ----------------------------- */
+  let lastW = innerWidth;
+  let resizeTimer = 0;
+  window.addEventListener("resize", () => {
+    // Teclado virtual abrindo no celular só muda a altura: ignora.
+    if (innerWidth === lastW && document.activeElement === input) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      lastW = innerWidth;
+      measure();
+      if (currentText && !pending) {
+        const layout = buildLayout(currentText);
+        if (layout) assign(layout, clock, 0.2);
+      }
+    }, 120);
+  });
+
+  /* ------------------------------ Loop ------------------------------ */
+  const STIFF_MIN = 6;
+  const STIFF_MAX = 26;
+  let last = 0;
+  let camX = 0, camY = 0;
+  let warm = 0, acc = 0, accN = 0;
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const t = now * 0.001;
+    if (!last) { last = t; return; }
+    const rawDt = t - last;
+    last = t;
+    const dt = Math.min(rawDt, 1 / 30);
+    if (dt <= 0) return;
+    clock += dt;
+
+    // Qualidade adaptativa: se estiver lento, reduz a resolução de desenho.
+    if (++warm > 90) {
+      acc += rawDt;
+      if (++accN === 90) {
+        if (acc / 90 > 1 / 38 && dpr > 1) {
+          dpr = Math.max(1, dpr - 0.5);
+          renderer.setPixelRatio(dpr);
+          renderer.setSize(W, H, false);
+          material.uniforms.uPR.value = dpr;
+        }
+        acc = 0;
+        accN = 0;
+      }
+    }
+
+    // Demonstração automática quando ninguém está mexendo
+    if (demoOn && clock >= nextDemo && clock - lastTouch >= 5) {
+      const word = PHRASES[demoIdx++ % PHRASES.length];
+      input.value = word;
+      formText(word);
+      nextDemo = clock + 4.5;
+    }
+
+    // Terminou a "explosão": forma o novo texto.
+    if (pending && clock >= pending.at) {
+      assign(pending.layout, clock, 0.55);
+      pending = null;
+    }
+
+    // Câmera: leve balanço + paralaxe com o ponteiro (efeito 3D).
+    const tx = (pointer.active ? pointer.nx * 0.9 : 0) + Math.sin(clock * 0.17) * 0.5;
+    const ty = (pointer.active ? pointer.ny * 0.6 : 0) + Math.cos(clock * 0.13) * 0.3;
+    const ease = Math.min(1, dt * 2);
+    camX += (tx - camX) * ease;
+    camY += (ty - camY) * ease;
+    camera.position.set(camX, camY, CAM_Z);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+
+    if (pointer.active) updateMouseWorld();
+    const mActive = pointer.active;
+    const mx = mouseWorld.x;
+    const my = mouseWorld.y;
+    const MR = Math.min(visW, visH) * (isTouch ? 0.26 : 0.17);
+    const MR2 = MR * MR;
+    const MS = STIFF_MAX * MR * 1.1;
+
+    // Parâmetros da nuvem (escalam com o tamanho da tela)
+    const A = R * 0.9;
+    const FK = 4.0 / R;
+    const PULL = 0.9;
+    const SWIRL = 0.7;
+    const AMB_DAMP = 1.4;
+    const wobAmp = R * 0.012;
+    const glowStep = dt * 3;
+
+    for (let i = 0; i < N; i++) {
+      const i3 = i * 3;
+      let x = pos[i3], y = pos[i3 + 1], z = pos[i3 + 2];
+      let vx = vel[i3], vy = vel[i3 + 1], vz = vel[i3 + 2];
+      const s = seed[i];
+      let ax, ay, az, c;
+
+      if (active[i] === 1 && clock >= startAt[i]) {
+        // Voando até / permanecendo no alvo do texto (mola suave que enrijece com o tempo)
+        let u = (clock - startAt[i]) * 0.9;
+        if (u > 1) u = 1;
+        const k = STIFF_MIN + (STIFF_MAX - STIFF_MIN) * u * u;
+        c = 1.3 * Math.sqrt(k);
+        const w = wobAmp * u; // continua "respirando" depois de formar as letras
+        const gx = tgt[i3] + Math.sin(clock * 1.7 + s * 60) * w;
+        const gy = tgt[i3 + 1] + Math.cos(clock * 1.3 + s * 80) * w;
+        const gz = tgt[i3 + 2] + Math.sin(clock * 1.1 + s * 40) * w;
+        ax = (gx - x) * k;
+        ay = (gy - y) * k;
+        az = (gz - z) * k;
+        if (glow[i] < 1) { glow[i] += glowStep; if (glow[i] > 1) glow[i] = 1; }
+      } else {
+        // Nuvem: campo de fluxo suave + leve atração ao centro + giro
+        c = AMB_DAMP;
+        ax = Math.sin(y * FK + clock * 0.5 + s * 6.283) * A - z * SWIRL - x * PULL;
+        ay = Math.sin(z * FK + clock * 0.43 + s * 12.0) * A - y * PULL;
+        az = Math.sin(x * FK + clock * 0.57 + s * 9.0) * A + x * SWIRL - z * PULL;
+        if (glow[i] > 0) { glow[i] -= glowStep; if (glow[i] < 0) glow[i] = 0; }
+      }
+
+      // Repulsão do mouse / dedo
+      if (mActive) {
+        const dx = x - mx;
+        const dy = y - my;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < MR2) {
+          const d = Math.sqrt(d2) + 1e-4;
+          const f = (1 - d / MR) * MS;
+          ax += (dx / d) * f;
+          ay += (dy / d) * f;
+          az += (s - 0.5) * f * 0.6;
+        }
+      }
+
+      vx += (ax - c * vx) * dt;
+      vy += (ay - c * vy) * dt;
+      vz += (az - c * vz) * dt;
+      pos[i3] = x + vx * dt;
+      pos[i3 + 1] = y + vy * dt;
+      pos[i3 + 2] = z + vz * dt;
+      vel[i3] = vx;
+      vel[i3 + 1] = vy;
+      vel[i3 + 2] = vz;
+    }
+
+    posAttr.needsUpdate = true;
+    glowAttr.needsUpdate = true;
+    material.uniforms.uTime.value = clock;
+    renderer.render(scene, camera);
+  }
+
+  requestAnimationFrame(frame);
+}
