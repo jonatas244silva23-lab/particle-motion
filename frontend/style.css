@@ -294,3 +294,46 @@ button { -webkit-tap-highlight-color: transparent; }
   .anim-pop,.anim-spin,.anim-wiggle,.anim-download,.anim-slide,.anim-ring,.tool.recording { animation: none !important; }
   .tool,.dot,.motion-dirs button,.icon,.toast,.bar { transition: none !important; }
 }
+
+/* ---------- tela limpa: barra lateral recolhível + 1 botão de cor ---------- */
+.brand {
+  left: 16px; right: 72px; text-align: left;
+  max-width: calc(100vw - 88px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 11px; letter-spacing: .34em; text-indent: 0;
+}
+.tools {
+  top: max(12px, env(safe-area-inset-top)); right: 12px;
+  flex-direction: column; align-items: flex-end; gap: 8px;
+}
+.tools-toggle { font-size: 18px; }
+.tools.open .tools-toggle { background: var(--gold); color: #000; border-color: var(--gold); }
+.tools-panel {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 8px; border: 1px solid var(--gold-faint); border-radius: 999px;
+  background: rgba(0,0,0,.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  opacity: 0; transform: translateX(18px) scale(.96); pointer-events: none;
+  transition: opacity .28s ease, transform .32s cubic-bezier(.34,1.56,.64,1);
+}
+.tools.open .tools-panel { opacity: 1; transform: none; pointer-events: auto; }
+.color-picker { position: relative; }
+.color-btn { display: grid; place-items: center; }
+.color-current {
+  width: 18px; height: 18px; border-radius: 50%;
+  background: var(--gold); border: 2px solid rgba(255,255,255,.85);
+  box-shadow: 0 0 10px var(--gold-soft); pointer-events: none;
+}
+.themes {
+  position: absolute; right: calc(100% + 10px); top: 50%;
+  transform: translateY(-50%);
+  flex-direction: row; padding: 9px 11px;
+  animation: pop .3s cubic-bezier(.34,1.56,.64,1);
+}
+.themes[hidden] { display: none; }
+@media (max-width: 600px) {
+  .brand { font-size: 10px; letter-spacing: .26em; left: 14px; right: 64px; max-width: calc(100vw - 78px); }
+  .tool { width: 36px; height: 36px; }
+  .themes { gap: 8px; }
+  .dot { width: 18px; height: 18px; }
+}
+@media (prefers-reduced-motion: reduce) { .tools-panel, .themes { transition: none; animation: none; } }

@@ -156,9 +156,9 @@ function start(cfg) {
         gl_Position = projectionMatrix * mv;
         float tw = 0.75 + 0.25 * sin(uTime * (1.5 + aSeed * 2.0) + aSeed * 50.0);
         float depth = clamp(1.15 - (-mv.z - 10.0) / 20.0, 0.4, 1.0);
-        gl_PointSize = aSize * uSize * uPR * (14.0 / -mv.z) * (0.9 + 0.3 * aGlow);
+        gl_PointSize = aSize * uSize * uPR * (14.0 / -mv.z) * mix(1.05, 0.55, aGlow);
         vColor = aColor;
-        vAlpha = mix(0.5, 0.95, aGlow) * tw * depth;
+        vAlpha = mix(0.5, 0.72, aGlow) * tw * depth;
       }
     `,
     fragmentShader: /* glsl */ `
@@ -204,6 +204,8 @@ function start(cfg) {
     root.setProperty("--gold-soft", th.soft);
     root.setProperty("--gold-faint", th.faint);
     document.querySelectorAll(".dot").forEach(d => d.classList.toggle("active", d.dataset.theme === currentTheme));
+    const cc = document.querySelector(".color-current");
+    if (cc) cc.style.background = th.css;
   }
 
   const points = new THREE.Points(geometry, material);
@@ -217,17 +219,25 @@ function start(cfg) {
   const MAX_LINE_PX = 1400;
 
   function wrapLines(text, size) {
-    sctx.font = `800 ${size}px ${FONT_FAMILY}`;
+    sctx.font = `700 ${size}px ${FONT_FAMILY}`;
+    const fits = (t) => sctx.measureText(t).width <= MAX_LINE_PX;
+    // Palavra maior que a linha é cortada em pedaços que cabem.
+    const words = [];
+    for (const word of text.split(" ")) {
+      if (fits(word)) { words.push(word); continue; }
+      let chunk = "";
+      for (const ch of word) {
+        if (chunk && !fits(chunk + ch)) { words.push(chunk); chunk = ch; }
+        else chunk += ch;
+      }
+      if (chunk) words.push(chunk);
+    }
     const lines = [];
     let current = "";
-    for (const word of text.split(" ")) {
+    for (const word of words) {
       const test = current ? current + " " + word : word;
-      if (sctx.measureText(test).width <= MAX_LINE_PX || !current) {
-        current = test;
-      } else {
-        lines.push(current);
-        current = word;
-      }
+      if (fits(test) || !current) current = test;
+      else { lines.push(current); current = word; }
     }
     if (current) lines.push(current);
     let widest = 0;
@@ -256,7 +266,7 @@ function start(cfg) {
     sampler.height = ch;
 
     sctx.clearRect(0, 0, cw, ch);
-    sctx.font = `800 ${size}px ${FONT_FAMILY}`;
+    sctx.font = `700 ${size}px ${FONT_FAMILY}`;
     sctx.fillStyle = "#fff";
     sctx.textAlign = "center";
     sctx.textBaseline = "middle";
@@ -283,34 +293,42 @@ function start(cfg) {
     const cy = (minY + maxY) / 2;
     const wpx = Math.max(1, maxX - minX);
     const hpx = Math.max(1, maxY - minY);
-    const scale = Math.min((visW * 0.84) / wpx, (visH * 0.5) / hpx);
+    const scale = Math.min((visW * 0.88) / wpx, (visH * 0.55) / hpx);
     const depth = visH * 0.05;
 
-    // escolhe M pixels (sem repetir se houver pixels de sobra; com repetição + jitter se faltarem)
-    if (L > M) {
-      for (let i = 0; i < M; i++) {
-        const j = i + ((Math.random() * (L - i)) | 0);
-        const tmp = lit[i];
-        lit[i] = lit[j];
-        lit[j] = tmp;
+    // Amostragem em grade espaçada: poucas partículas por letra, sem borrão.
+    // A quantidade cresce com o texto, mas tem teto — legibilidade primeiro.
+    const chars = text.replace(/ /g, "").length;
+    const target = Math.min(M, Math.round(Math.min(
+      isMobile ? 6500 : 9000,
+      Math.max(1300, chars * (isMobile ? 430 : 560))
+    )));
+    const step = Math.max(2, Math.sqrt(L / target));
+    const pts = [];
+    for (let y = step / 2; y < ch; y += step) {
+      for (let x = step / 2; x < cw; x += step) {
+        const xi = Math.min(cw - 1, Math.round(x));
+        const yi = Math.min(ch - 1, Math.round(y));
+        if (data[(yi * cw + xi) * 4 + 3] > 140) pts.push([x, y]);
       }
     }
-
-    const tg = new Float32Array(M * 3);
-    for (let k = 0; k < M; k++) {
-      const idx = lit[L > M ? k : k % L];
-      const px = (idx % cw) + (Math.random() - 0.5) * 1.6;
-      const py = ((idx / cw) | 0) + (Math.random() - 0.5) * 1.6;
+    const count = Math.max(1, Math.min(pts.length, M));
+    const tg = new Float32Array(count * 3);
+    for (let k = 0; k < count; k++) {
+      const [px0, py0] = pts[Math.floor(k * pts.length / count)];
+      const px = px0 + (Math.random() - 0.5) * step * 0.35;
+      const py = py0 + (Math.random() - 0.5) * step * 0.35;
       tg[k * 3] = (px - cx) * scale;
       tg[k * 3 + 1] = -(py - cy) * scale;
       tg[k * 3 + 2] = (Math.random() - 0.5) * depth;
     }
-    return { tg, w: wpx * scale, h: hpx * scale };
+    return { tg, count, w: wpx * scale, h: hpx * scale };
   }
 
   /** Distribui os alvos entre as partículas (ordenando por X para voos mais limpos). */
   function assign(layout, t, maxDelay) {
     const { tg } = layout;
+    const count = layout.count || (tg.length / 3);
     textW = layout.w || 0;
     textH = layout.h || 0;
     const bornOffscreen = typeof motion !== "undefined" && motion.dir !== "none" && motion.needsReset;
@@ -319,17 +337,18 @@ function start(cfg) {
     for (let i = 0; i < N; i++) order[i] = i;
     order.sort((a, b) => pos[a * 3] - pos[b * 3]);
 
-    const tOrder = new Uint32Array(M);
-    for (let i = 0; i < M; i++) tOrder[i] = i;
+    const tOrder = new Uint32Array(count);
+    for (let i = 0; i < count; i++) tOrder[i] = i;
     tOrder.sort((a, b) => tg[a * 3] - tg[b * 3]);
 
-    let k = 0;
+    let k = 0, eligible = 0;
     for (let r = 0; r < N; r++) {
       const p = order[r];
-      if (r % AMBIENT_EVERY === AMBIENT_EVERY - 1) {
-        active[p] = 0; // fica solta
-        continue;
-      }
+      if (r % AMBIENT_EVERY === AMBIENT_EVERY - 1) { active[p] = 0; continue; }
+      const e = eligible++;
+      // Espalha as partículas do texto entre todas, sem concentrar de um lado.
+      const chosen = k < count && Math.floor((e + 1) * count / M) > Math.floor(e * count / M);
+      if (!chosen) { active[p] = 0; continue; }
       const target = tOrder[k++];
       tgt[p * 3] = tg[target * 3];
       tgt[p * 3 + 1] = tg[target * 3 + 1];
@@ -447,10 +466,27 @@ function start(cfg) {
   }
 
   document.querySelectorAll(".dot").forEach(d =>
-    d.addEventListener("click", () => { applyTheme(d.dataset.theme); burst(0.35); animateBtn(d, "anim-ring"); }));
+    d.addEventListener("click", () => { applyTheme(d.dataset.theme); burst(0.35); animateBtn(d, "anim-ring"); setTimeout(() => { $("themes").hidden = true; $("colorBtn").setAttribute("aria-expanded", "false"); }, 260); }));
 
   const PHRASES = ["ZUKI", "SATANO", "PARTICLE MOTION", "FELIZ NATAL", "2027", "SONHE GRANDE",
                    "NUNCA DESISTA", "MODO DEV", "TERMUX DO ZERO", "BOA NOITE"];
+
+  // Barra lateral recolhível + um botão de cor que abre as opções
+  const toolsNav = document.querySelector(".tools");
+  $("toolsToggle").addEventListener("click", (e) => {
+    const open = toolsNav.classList.toggle("open");
+    e.currentTarget.setAttribute("aria-expanded", String(open));
+    e.currentTarget.setAttribute("aria-label", open ? "Fechar ferramentas" : "Abrir ferramentas");
+    $("toolsPanel").setAttribute("aria-hidden", String(!open));
+    animateBtn(e.currentTarget, "anim-pop");
+    if (!open) { $("themes").hidden = true; $("colorBtn").setAttribute("aria-expanded", "false"); }
+  });
+  $("colorBtn").addEventListener("click", (e) => {
+    const themes = $("themes");
+    themes.hidden = !themes.hidden;
+    e.currentTarget.setAttribute("aria-expanded", String(!themes.hidden));
+    animateBtn(e.currentTarget, "anim-pop");
+  });
 
   $("shot").addEventListener("click", (e) => {
     animateBtn(e.currentTarget, "anim-download");
@@ -528,11 +564,18 @@ function start(cfg) {
   });
 
   /* ---------------- Somzinho das partículas (WebAudio) ----------------
-     Começa desligado e só toca depois do clique (regra do navegador).
-     Vento/brilho suave: ruído filtrado + osciladores baixinhos; o filtro
-     abre conforme a velocidade do letreiro e a explosão faz um "whoosh".
+     Ligado por padrão: começa no primeiro toque/tecla (regra do navegador).
+     Som musical suave, sem ruído: pad harmônico que troca de acorde devagar
+     + sininhos pentatônicos aleatórios com eco leve. Explosão = arpejo.
      Se o som estiver ligado ao gravar, a mesma trilha entra no vídeo. */
-  const sound = { ctx: null, master: null, filter: null, recDest: null, on: false };
+  const sound = { ctx: null, master: null, recDest: null, on: true, started: false, timers: [] };
+  const PAD_CHORDS = [
+    [110.0, 164.81, 261.63, 329.63],   // Lá menor
+    [87.31, 174.61, 220.0, 261.63],    // Fá maior
+    [130.81, 196.0, 261.63, 329.63],   // Dó maior
+    [98.0, 146.83, 246.94, 293.66],    // Sol maior
+  ];
+  const BELLS = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66];
   function soundBuild() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return false;
@@ -540,102 +583,127 @@ function start(cfg) {
     sound.ctx = ctx;
     sound.master = ctx.createGain();
     sound.master.gain.value = 0;
+    // Eco leve para os sininhos (delay com realimentação baixa)
+    const delay = ctx.createDelay(1); delay.delayTime.value = 0.34;
+    const fb = ctx.createGain(); fb.gain.value = 0.32;
+    const wet = ctx.createGain(); wet.gain.value = 0.28;
+    sound.echoIn = ctx.createGain();
+    sound.echoIn.connect(delay); delay.connect(fb).connect(delay);
+    delay.connect(wet).connect(sound.master);
     sound.master.connect(ctx.destination);
     try { // destino extra para misturar o som na gravação do vídeo
       sound.recDest = ctx.createMediaStreamDestination();
       sound.master.connect(sound.recDest);
     } catch { sound.recDest = null; }
-    // Ruído branco em loop -> filtro passa-banda = vento suave
-    const len = ctx.sampleRate * 2;
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const ch = buf.getChannelData(0);
-    let last = 0;
-    for (let i = 0; i < len; i++) { // ruído rosa aproximado, mais macio
-      const w = Math.random() * 2 - 1;
-      last = (last + 0.02 * w) / 1.02;
-      ch[i] = last * 3.2;
-    }
-    sound.noiseBuf = buf;
-    const noise = ctx.createBufferSource();
-    noise.buffer = buf; noise.loop = true;
-    sound.filter = ctx.createBiquadFilter();
-    sound.filter.type = "bandpass";
-    sound.filter.frequency.value = 650;
-    sound.filter.Q.value = 0.55;
-    const noiseGain = ctx.createGain();
-    noiseGain.gain.value = 0.5;
-    noise.connect(sound.filter).connect(noiseGain).connect(sound.master);
-    noise.start();
-    // Brilho: dois osciladores senoidais bem baixinhos
-    [[196, 0.16], [294, 0.09], [392, 0.05]].forEach(([freq, g]) => {
-      const osc = ctx.createOscillator();
-      osc.type = "sine"; osc.frequency.value = freq;
-      const og = ctx.createGain(); og.gain.value = g;
-      osc.connect(og).connect(sound.master);
-      osc.start();
-    });
-    // LFO lento respirando no filtro
-    const lfo = ctx.createOscillator();
-    lfo.frequency.value = 0.08;
-    const lfoGain = ctx.createGain(); lfoGain.gain.value = 180;
-    lfo.connect(lfoGain).connect(sound.filter.frequency);
-    lfo.start();
     return true;
   }
-  function soundUpdate() {
-    if (!sound.ctx || !sound.on) return;
-    const t = sound.ctx.currentTime;
-    const moving = motion.dir !== "none";
-    const freq = moving ? 550 + motion.speed * 1400 : 650;
-    sound.filter.frequency.setTargetAtTime(freq, t, 0.4);
-    sound.master.gain.setTargetAtTime(moving ? 0.13 : 0.1, t, 0.4);
-  }
-  onBurstSound = (strength) => {
-    if (!sound.ctx || !sound.on) return;
+  function padChord(freqs) {
     const ctx = sound.ctx, t = ctx.currentTime;
-    const src = ctx.createBufferSource();
-    src.buffer = sound.noiseBuf;
-    src.playbackRate.value = 0.9 + Math.random() * 0.3;
-    const bp = ctx.createBiquadFilter();
-    bp.type = "bandpass"; bp.Q.value = 1.1;
-    bp.frequency.setValueAtTime(420, t);
-    bp.frequency.exponentialRampToValueAtTime(1900, t + 0.35);
-    bp.frequency.exponentialRampToValueAtTime(500, t + 0.9);
-    const g = ctx.createGain();
-    const peak = Math.min(0.5, 0.16 * strength);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(peak, t + 0.12);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.95);
-    src.connect(bp).connect(g).connect(sound.master);
-    src.start(t, Math.random() * 1.2);
-    src.stop(t + 1);
-  };
-  $("sound").addEventListener("click", async (e) => {
-    const btn = e.currentTarget;
-    if (!sound.ctx && !soundBuild()) { toast("Seu navegador não suporta o somzinho 😕"); return; }
-    sound.on = !sound.on;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass"; filter.frequency.value = 900; filter.Q.value = 0.4;
+    filter.connect(sound.master);
+    freqs.forEach((freq, i) => {
+      [-4, 4].forEach((cents) => {
+        const osc = ctx.createOscillator();
+        osc.type = i === 0 ? "sine" : "triangle";
+        osc.frequency.value = freq;
+        osc.detune.value = cents;
+        const g = ctx.createGain();
+        const peak = i === 0 ? 0.055 : 0.028;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(peak, t + 2.6);
+        g.gain.setValueAtTime(peak, t + 6.4);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 9.6);
+        osc.connect(g).connect(filter);
+        osc.start(t); osc.stop(t + 9.8);
+      });
+    });
+  }
+  function bell(freq, vol = 0.05, when = 0) {
+    const ctx = sound.ctx, t = ctx.currentTime + when;
+    [[1, vol], [2, vol * 0.35], [3.01, vol * 0.12]].forEach(([mult, g0]) => {
+      const osc = ctx.createOscillator();
+      osc.type = "sine"; osc.frequency.value = freq * mult;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(g0, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
+      osc.connect(g); g.connect(sound.master); g.connect(sound.echoIn);
+      osc.start(t); osc.stop(t + 2.5);
+    });
+  }
+  function soundLoops() {
+    sound.timers.forEach(clearTimeout); sound.timers = [];
+    if (!sound.on || !sound.ctx) return;
+    let chord = 0;
+    const padLoop = () => {
+      if (!sound.on) return;
+      padChord(PAD_CHORDS[chord++ % PAD_CHORDS.length]);
+      sound.timers.push(setTimeout(padLoop, 8000));
+    };
+    const bellLoop = () => {
+      if (!sound.on) return;
+      bell(BELLS[(Math.random() * BELLS.length) | 0], 0.03 + Math.random() * 0.035);
+      const moving = motion.dir !== "none";
+      const base = moving ? 1500 - motion.speed * 800 : 2600;
+      sound.timers.push(setTimeout(bellLoop, base + Math.random() * 1800));
+    };
+    padLoop();
+    sound.timers.push(setTimeout(bellLoop, 700));
+  }
+  function soundUI() {
+    const btn = $("sound");
     btn.classList.toggle("sound-on", sound.on);
     btn.setAttribute("aria-pressed", String(sound.on));
     btn.setAttribute("aria-label", sound.on ? "Desligar som das partículas" : "Ligar som das partículas");
     btn.innerHTML = sound.on ? "&#x1F50A;" : "&#x1F507;";
-    animateBtn(btn, sound.on ? "anim-wiggle" : "anim-pop");
+  }
+  async function soundStart(announce = false) {
+    if (!sound.ctx && !soundBuild()) return false;
+    await sound.ctx.resume();
+    sound.started = true;
     if (sound.on) {
-      await sound.ctx.resume();
-      soundUpdate();
+      sound.master.gain.setTargetAtTime(0.9, sound.ctx.currentTime, 0.6);
+      soundLoops();
+      if (announce) toast("Somzinho ligado \uD83D\uDD0A (entra no vídeo gravado)");
+    }
+    return true;
+  }
+  function soundUpdate() { /* velocidade do letreiro ajusta o ritmo dos sininhos no loop */ }
+  onBurstSound = (strength) => {
+    if (!sound.ctx || !sound.on || !sound.started) return;
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, i) => bell(f, Math.min(0.07, 0.03 * strength), i * 0.09));
+  };
+  $("sound").addEventListener("click", async (e) => {
+    sound.on = !sound.on;
+    soundUI();
+    animateBtn(e.currentTarget, sound.on ? "anim-wiggle" : "anim-pop");
+    if (sound.on) {
+      if (!(await soundStart())) { toast("Seu navegador não suporta o somzinho 😕"); return; }
       toast("Somzinho ligado 🔊 (entra no vídeo gravado)");
     } else {
-      sound.master.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.25);
+      sound.timers.forEach(clearTimeout); sound.timers = [];
+      if (sound.ctx) sound.master.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.25);
       toast("Somzinho desligado 🔇");
     }
   });
-  // Velocidade/direção do letreiro mexem no som ao vivo
-  $("speed").addEventListener("input", soundUpdate);
-  document.querySelectorAll(".motion-dirs button").forEach(b =>
-    b.addEventListener("click", () => setTimeout(soundUpdate, 0)));
+  // Ligado por padrão: primeiro toque/tecla em qualquer lugar liga o som
+  // (menos no próprio botão de som, que é quem desliga/liga).
+  const firstGesture = (e) => {
+    if (e.target && e.target.closest && e.target.closest("#sound")) return;
+    window.removeEventListener("pointerdown", firstGesture);
+    window.removeEventListener("keydown", firstGesture);
+    if (sound.on && !sound.started) soundStart(true);
+  };
+  window.addEventListener("pointerdown", firstGesture);
+  window.addEventListener("keydown", firstGesture);
+  soundUI();
 
   /* ---------------- Gravar vídeo das partículas ---------------- */
   let recorder = null, recChunks = [], recStart = 0, recTimer = 0;
-  $("record").addEventListener("click", () => {
+  $("record").addEventListener("click", async () => {
+    if (sound.on && !sound.started) await soundStart();
     const btn = $("record");
     if (recorder && recorder.state !== "inactive") { recorder.stop(); return; }
     if (!canvas.captureStream || typeof MediaRecorder === "undefined") {

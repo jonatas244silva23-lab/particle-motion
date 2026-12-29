@@ -25,18 +25,24 @@
   <p id="hint" class="hint">Mova o mouse ou toque na tela &middot; comece a digitar &middot; clique duas vezes para explodir</p>
 
   <nav class="tools" aria-label="Ferramentas">
-    <div class="themes" role="group" aria-label="Cor das partículas">
-      <button type="button" class="dot active" data-theme="gold" style="--dot:#ffcb5c" aria-label="Dourado" title="Dourado"></button>
-      <button type="button" class="dot" data-theme="purple" style="--dot:#b388ff" aria-label="Roxo" title="Roxo"></button>
-      <button type="button" class="dot" data-theme="crimson" style="--dot:#ff3355" aria-label="Vermelho" title="Vermelho"></button>
-      <button type="button" class="dot" data-theme="cyan" style="--dot:#33ddff" aria-label="Azul" title="Azul"></button>
-      <button type="button" class="dot" data-theme="green" style="--dot:#33ff99" aria-label="Verde" title="Verde"></button>
+    <button type="button" id="toolsToggle" class="tool tools-toggle" aria-label="Abrir ferramentas" aria-expanded="false" title="Ferramentas">&#x2726;</button>
+    <div id="toolsPanel" class="tools-panel" aria-hidden="true">
+      <div class="color-picker">
+        <button type="button" id="colorBtn" class="tool color-btn" aria-label="Escolher cor das partículas" aria-expanded="false" title="Cor das partículas"><span class="color-current"></span></button>
+        <div id="themes" class="themes" role="group" aria-label="Cor das partículas" hidden>
+          <button type="button" class="dot active" data-theme="gold" style="--dot:#ffcb5c" aria-label="Dourado" title="Dourado"></button>
+          <button type="button" class="dot" data-theme="purple" style="--dot:#b388ff" aria-label="Roxo" title="Roxo"></button>
+          <button type="button" class="dot" data-theme="crimson" style="--dot:#ff3355" aria-label="Vermelho" title="Vermelho"></button>
+          <button type="button" class="dot" data-theme="cyan" style="--dot:#33ddff" aria-label="Azul" title="Azul"></button>
+          <button type="button" class="dot" data-theme="green" style="--dot:#33ff99" aria-label="Verde" title="Verde"></button>
+        </div>
+      </div>
+      <button type="button" id="shot" class="tool" aria-label="Baixar imagem" title="Baixar imagem">&#x1F4F8;</button>
+      <button type="button" id="record" class="tool" aria-label="Gravar vídeo" title="Gravar vídeo">&#x1F3A5;</button>
+      <button type="button" id="share" class="tool" aria-label="Copiar link" title="Copiar link">&#x1F517;</button>
+      <button type="button" id="sound" class="tool sound-on" aria-label="Desligar som das partículas" aria-pressed="true" title="Som das partículas (liga no primeiro toque)">&#x1F50A;</button>
+      <button type="button" id="full" class="tool" aria-label="Tela cheia" title="Tela cheia">&#x26F6;</button>
     </div>
-    <button type="button" id="shot" class="tool" aria-label="Baixar imagem" title="Baixar imagem">&#x1F4F8;</button>
-    <button type="button" id="record" class="tool" aria-label="Gravar vídeo" title="Gravar vídeo">&#x1F3A5;</button>
-    <button type="button" id="share" class="tool" aria-label="Copiar link" title="Copiar link">&#x1F517;</button>
-    <button type="button" id="sound" class="tool" aria-label="Ligar som das partículas" aria-pressed="false" title="Som das partículas">&#x1F507;</button>
-    <button type="button" id="full" class="tool" aria-label="Tela cheia" title="Tela cheia">&#x26F6;</button>
   </nav>
 
 
