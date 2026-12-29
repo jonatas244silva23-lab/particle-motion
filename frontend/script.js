@@ -10,7 +10,7 @@ const DEFAULTS = {
   projectName: "PARTICLE MOTION",
   domain: "localhost",
   url: "",
-  particles: { desktop: 28000, mobile: 12000 },
+  particles: { desktop: 40000, mobile: 18000 },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -118,7 +118,7 @@ function start(cfg) {
 
     seed[i] = Math.random();
     const r = Math.random();
-    aSize[i] = 1.2 + r * r * 2.2;
+    aSize[i] = 1.7 + r * r * 2.8;
     const c = PALETTE[(Math.random() * PALETTE.length) | 0];
     const v = 0.85 + Math.random() * 0.15;
     aColor[i * 3] = c[0] * v;
@@ -139,7 +139,7 @@ function start(cfg) {
     uniforms: {
       uTime: { value: 0 },
       uPR: { value: dpr },
-      uSize: { value: isMobile ? 0.9 : 1.0 },
+      uSize: { value: isMobile ? 1.15 : 1.2 },
     },
     vertexShader: /* glsl */ `
       attribute float aSize;
@@ -305,12 +305,15 @@ function start(cfg) {
       tg[k * 3 + 1] = -(py - cy) * scale;
       tg[k * 3 + 2] = (Math.random() - 0.5) * depth;
     }
-    return { tg };
+    return { tg, w: wpx * scale, h: hpx * scale };
   }
 
   /** Distribui os alvos entre as partículas (ordenando por X para voos mais limpos). */
   function assign(layout, t, maxDelay) {
     const { tg } = layout;
+    textW = layout.w || 0;
+    textH = layout.h || 0;
+    const bornOffscreen = typeof motion !== "undefined" && motion.dir !== "none" && motion.needsReset;
 
     const order = new Uint32Array(N);
     for (let i = 0; i < N; i++) order[i] = i;
@@ -334,10 +337,13 @@ function start(cfg) {
       startAt[p] = t + Math.random() * maxDelay;
       active[p] = 1;
     }
+    if (bornOffscreen) { motion.needsReset = false; motionReset(true); }
   }
 
+  let onBurstSound = null; // ligado pelo módulo de som, mais abaixo
   /** Explosão: solta as partículas e dá um empurrão em direções aleatórias. */
   function burst(strength) {
+    if (onBurstSound) onBurstSound(strength);
     for (let i = 0; i < N; i++) {
       active[i] = 0;
       let x, y, z, d;
@@ -358,6 +364,7 @@ function start(cfg) {
   /* ---------------------- Estado e controles de texto ---------------------- */
   let clock = 0;               // tempo atual da animação (s)
   let currentText = "";
+  let textW = 0, textH = 0;   // tamanho da formação atual (unidades do mundo)
   let pending = null;          // { layout, at } aguardando o fim da "explosão"
 
   /** Forma o texto. live = true: acompanha a digitação, sem explosão (fluido a cada letra). */
@@ -380,6 +387,7 @@ function start(cfg) {
 
   function clearText() {
     currentText = "";
+    if (typeof motion !== "undefined" && motion.dir !== "none") motion.needsReset = true;
     pending = null;
     burst(0.7);
   }
@@ -443,23 +451,6 @@ function start(cfg) {
 
   const PHRASES = ["ZUKI", "SATANO", "PARTICLE MOTION", "FELIZ NATAL", "2027", "SONHE GRANDE",
                    "NUNCA DESISTA", "MODO DEV", "TERMUX DO ZERO", "BOA NOITE"];
-  function setText(text) {
-    input.value = text;
-    formText(text);
-    lastTouch = clock;
-    demoOn = false;
-  }
-  document.querySelectorAll(".chips [data-text]").forEach(b =>
-    b.addEventListener("click", () => {
-      setText(b.dataset.text);
-      animateBtn(b, "anim-pop");
-      b.classList.add("picked");
-      setTimeout(() => b.classList.remove("picked"), 700);
-    }));
-  $("random").addEventListener("click", (e) => {
-    animateBtn(e.currentTarget, "anim-wiggle");
-    setText(PHRASES[(Math.random() * PHRASES.length) | 0]);
-  });
 
   $("shot").addEventListener("click", (e) => {
     animateBtn(e.currentTarget, "anim-download");
@@ -485,12 +476,43 @@ function start(cfg) {
     }
   });
 
-  /* -------- Movimento do texto (letreiro) + tamanho da partícula -------- */
-  const motion = { dir: "none", speed: 0.35, phase: 0, offX: 0, offY: 0 };
+  /* -------- Movimento do texto (letreiro) + tamanho da partícula --------
+     Letreiro de verdade: as letras entram por um canto, atravessam a tela
+     uma a uma e, quando a última sai pelo outro lado, o ciclo recomeça do
+     mesmo canto de entrada — nunca volta pra trás. O salto do ciclo só
+     acontece com o texto inteiro fora da tela (margem extra), e as
+     partículas são teleportadas junto, então nada atravessa a tela ao contrário. */
+  const motion = { dir: "none", speed: 0.35, offX: 0, offY: 0, needsReset: false };
+  function motionSpan() {
+    const marginX = visW * 0.25, marginY = visH * 0.25;
+    return {
+      x: visW + textW + marginX,
+      y: visH + textH + marginY,
+    };
+  }
+  // Coloca a formação inteira fora da tela, no canto de entrada da direção.
+  function motionReset(force = false) {
+    const span = motionSpan();
+    motion.offX = motion.dir === "left" ? span.x / 2 : motion.dir === "right" ? -span.x / 2 : 0;
+    motion.offY = motion.dir === "up" ? -span.y / 2 : motion.dir === "down" ? span.y / 2 : 0;
+    snapToTargets(force);
+  }
+  // Teleporta as partículas do texto para os alvos já deslocados (fora da tela).
+  function snapToTargets(force = false) {
+    for (let i = 0; i < N; i++) {
+      if (active[i] !== 1 || (!force && clock < startAt[i])) continue;
+      pos[i * 3] = tgt[i * 3] + motion.offX;
+      pos[i * 3 + 1] = tgt[i * 3 + 1] + motion.offY;
+      pos[i * 3 + 2] = tgt[i * 3 + 2];
+      vel[i * 3] = vel[i * 3 + 1] = vel[i * 3 + 2] = 0;
+    }
+  }
   document.querySelectorAll(".motion-dirs button").forEach(b =>
     b.addEventListener("click", () => {
       motion.dir = b.dataset.dir;
-      if (motion.dir !== "none" && motion.phase === 0) motion.phase = 0.5; // começa no centro
+      if (motion.dir === "none") { motion.offX = 0; motion.offY = 0; }
+      else if (currentText) motionReset(); // começa entrando pelo canto, letra a letra
+      else motion.needsReset = true; // próximo texto já nasce entrando pelo canto
       document.querySelectorAll(".motion-dirs button").forEach(x =>
         x.classList.toggle("active", x === b));
       const slide = { left: ["-7px","0"], right: ["7px","0"], up: ["0","-7px"], down: ["0","7px"], none: ["0","0"] }[motion.dir];
@@ -500,10 +522,116 @@ function start(cfg) {
       lastTouch = clock;
     }));
   $("speed").addEventListener("input", (e) => { motion.speed = e.target.value / 100; });
-  const baseSize = isMobile ? 0.9 : 1.0;
+  const baseSize = isMobile ? 1.15 : 1.2;
   $("psize").addEventListener("input", (e) => {
     material.uniforms.uSize.value = baseSize * (e.target.value / 100);
   });
+
+  /* ---------------- Somzinho das partículas (WebAudio) ----------------
+     Começa desligado e só toca depois do clique (regra do navegador).
+     Vento/brilho suave: ruído filtrado + osciladores baixinhos; o filtro
+     abre conforme a velocidade do letreiro e a explosão faz um "whoosh".
+     Se o som estiver ligado ao gravar, a mesma trilha entra no vídeo. */
+  const sound = { ctx: null, master: null, filter: null, recDest: null, on: false };
+  function soundBuild() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    const ctx = new AC();
+    sound.ctx = ctx;
+    sound.master = ctx.createGain();
+    sound.master.gain.value = 0;
+    sound.master.connect(ctx.destination);
+    try { // destino extra para misturar o som na gravação do vídeo
+      sound.recDest = ctx.createMediaStreamDestination();
+      sound.master.connect(sound.recDest);
+    } catch { sound.recDest = null; }
+    // Ruído branco em loop -> filtro passa-banda = vento suave
+    const len = ctx.sampleRate * 2;
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) { // ruído rosa aproximado, mais macio
+      const w = Math.random() * 2 - 1;
+      last = (last + 0.02 * w) / 1.02;
+      ch[i] = last * 3.2;
+    }
+    sound.noiseBuf = buf;
+    const noise = ctx.createBufferSource();
+    noise.buffer = buf; noise.loop = true;
+    sound.filter = ctx.createBiquadFilter();
+    sound.filter.type = "bandpass";
+    sound.filter.frequency.value = 650;
+    sound.filter.Q.value = 0.55;
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.value = 0.5;
+    noise.connect(sound.filter).connect(noiseGain).connect(sound.master);
+    noise.start();
+    // Brilho: dois osciladores senoidais bem baixinhos
+    [[196, 0.16], [294, 0.09], [392, 0.05]].forEach(([freq, g]) => {
+      const osc = ctx.createOscillator();
+      osc.type = "sine"; osc.frequency.value = freq;
+      const og = ctx.createGain(); og.gain.value = g;
+      osc.connect(og).connect(sound.master);
+      osc.start();
+    });
+    // LFO lento respirando no filtro
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.08;
+    const lfoGain = ctx.createGain(); lfoGain.gain.value = 180;
+    lfo.connect(lfoGain).connect(sound.filter.frequency);
+    lfo.start();
+    return true;
+  }
+  function soundUpdate() {
+    if (!sound.ctx || !sound.on) return;
+    const t = sound.ctx.currentTime;
+    const moving = motion.dir !== "none";
+    const freq = moving ? 550 + motion.speed * 1400 : 650;
+    sound.filter.frequency.setTargetAtTime(freq, t, 0.4);
+    sound.master.gain.setTargetAtTime(moving ? 0.13 : 0.1, t, 0.4);
+  }
+  onBurstSound = (strength) => {
+    if (!sound.ctx || !sound.on) return;
+    const ctx = sound.ctx, t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = sound.noiseBuf;
+    src.playbackRate.value = 0.9 + Math.random() * 0.3;
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass"; bp.Q.value = 1.1;
+    bp.frequency.setValueAtTime(420, t);
+    bp.frequency.exponentialRampToValueAtTime(1900, t + 0.35);
+    bp.frequency.exponentialRampToValueAtTime(500, t + 0.9);
+    const g = ctx.createGain();
+    const peak = Math.min(0.5, 0.16 * strength);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.95);
+    src.connect(bp).connect(g).connect(sound.master);
+    src.start(t, Math.random() * 1.2);
+    src.stop(t + 1);
+  };
+  $("sound").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (!sound.ctx && !soundBuild()) { toast("Seu navegador não suporta o somzinho 😕"); return; }
+    sound.on = !sound.on;
+    btn.classList.toggle("sound-on", sound.on);
+    btn.setAttribute("aria-pressed", String(sound.on));
+    btn.setAttribute("aria-label", sound.on ? "Desligar som das partículas" : "Ligar som das partículas");
+    btn.innerHTML = sound.on ? "&#x1F50A;" : "&#x1F507;";
+    animateBtn(btn, sound.on ? "anim-wiggle" : "anim-pop");
+    if (sound.on) {
+      await sound.ctx.resume();
+      soundUpdate();
+      toast("Somzinho ligado 🔊 (entra no vídeo gravado)");
+    } else {
+      sound.master.gain.setTargetAtTime(0, sound.ctx.currentTime, 0.25);
+      toast("Somzinho desligado 🔇");
+    }
+  });
+  // Velocidade/direção do letreiro mexem no som ao vivo
+  $("speed").addEventListener("input", soundUpdate);
+  document.querySelectorAll(".motion-dirs button").forEach(b =>
+    b.addEventListener("click", () => setTimeout(soundUpdate, 0)));
 
   /* ---------------- Gravar vídeo das partículas ---------------- */
   let recorder = null, recChunks = [], recStart = 0, recTimer = 0;
@@ -517,7 +645,10 @@ function start(cfg) {
     const mime = ["video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
       .find(m => MediaRecorder.isTypeSupported(m)) || "";
     try {
-      recorder = new MediaRecorder(canvas.captureStream(30),
+      // Vídeo + somzinho: se o som estiver ligado, mistura a trilha WebAudio.
+      const tracks = [...canvas.captureStream(30).getVideoTracks()];
+      if (sound.on && sound.recDest) tracks.push(...sound.recDest.stream.getAudioTracks());
+      recorder = new MediaRecorder(new MediaStream(tracks),
         mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined);
     } catch {
       toast("Não consegui iniciar a gravação 😕");
@@ -683,15 +814,25 @@ function start(cfg) {
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
 
-    // Movimento do texto: desloca a formação inteira e dá a volta (letreiro)
+    // Letreiro: offset anda sempre na mesma direção; ao sair inteiro da
+    // tela, volta pro canto de entrada (salto invisível, fora da tela).
     if (motion.dir !== "none" && currentText) {
-      motion.phase += dt * (0.02 + motion.speed * 0.16);
-      if (motion.phase > 1) motion.phase -= 1;
-      const p = motion.phase * 2 - 1; // -1 .. 1
-      const rangeX = visW * 0.95, rangeY = visH * 0.85;
-      motion.offX = motion.dir === "left" ? -p * rangeX : motion.dir === "right" ? p * rangeX : 0;
-      motion.offY = motion.dir === "up" ? p * rangeY : motion.dir === "down" ? -p * rangeY : 0;
-    } else {
+      const span = motionSpan();
+      const v = visH * (0.03 + motion.speed * 0.22); // unidades do mundo / s
+      if (motion.dir === "left") {
+        motion.offX -= v * dt;
+        if (motion.offX < -span.x / 2) { motion.offX += span.x; snapToTargets(); }
+      } else if (motion.dir === "right") {
+        motion.offX += v * dt;
+        if (motion.offX > span.x / 2) { motion.offX -= span.x; snapToTargets(); }
+      } else if (motion.dir === "up") {
+        motion.offY += v * dt;
+        if (motion.offY > span.y / 2) { motion.offY -= span.y; snapToTargets(); }
+      } else if (motion.dir === "down") {
+        motion.offY -= v * dt;
+        if (motion.offY < -span.y / 2) { motion.offY += span.y; snapToTargets(); }
+      }
+    } else if (motion.dir === "none") {
       motion.offX *= 0.92;
       motion.offY *= 0.92;
     }

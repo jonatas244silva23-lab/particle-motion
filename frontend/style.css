@@ -178,34 +178,7 @@ html, body {
 }
 .tool:hover { background: var(--gold-faint); }
 .tool:active { transform: scale(.92); }
-.chips {
-  position: fixed;
-  left: 50%;
-  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 116px);
-  transform: translateX(-50%);
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: center;
-  width: min(560px, calc(100vw - 24px));
-  z-index: 5;
-}
-.chips button {
-  border: 1px solid var(--gold-faint);
-  background: rgba(0,0,0,.5);
-  color: var(--gold-soft);
-  border-radius: 999px;
-  padding: 7px 14px;
-  font: inherit;
-  font-size: 12px;
-  letter-spacing: .12em;
-  cursor: pointer;
-  backdrop-filter: blur(8px);
-  transition: all .2s ease;
-}
-.chips button:hover { color: var(--gold); border-color: var(--gold-soft); box-shadow: 0 0 16px var(--gold-faint); }
-.chips button:active { transform: scale(.95); }
-.hint { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 164px); }
+.hint { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 124px); }
 .toast {
   position: fixed;
   left: 50%;
@@ -272,26 +245,23 @@ html, body {
 .slider input[type="range"] { width: 84px; accent-color: var(--gold); cursor: pointer; }
 .tool.recording { background: #ff3355; color: #fff; border-color: #ff3355; animation: recpulse 1s ease-in-out infinite; }
 @keyframes recpulse { 50% { opacity: .55; } }
-.chips { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 122px); }
-.hint { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 170px); }
+.hint { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 124px); }
 @media (max-width: 600px) {
   .motion { gap: 8px; padding: 7px 10px; border-radius: 22px; }
   .motion-label { display: none; }
   .slider input[type="range"] { width: 62px; }
-  .chips { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 132px); }
-}
+  }
 
 /* ---------- animações de feedback dos botões ---------- */
 button { -webkit-tap-highlight-color: transparent; }
-.tool, .dot, .chips button, .motion-dirs button, .icon {
+.tool, .dot, .motion-dirs button, .icon {
   position: relative;
   transition: transform .18s cubic-bezier(.34,1.56,.64,1), background .2s ease,
     border-color .2s ease, color .2s ease, box-shadow .25s ease, opacity .2s ease;
   will-change: transform;
 }
 .tool:hover, .motion-dirs button:hover { transform: translateY(-2px) scale(1.06); box-shadow: 0 6px 18px var(--gold-faint); }
-.chips button:hover { transform: translateY(-2px); }
-.tool:active, .chips button:active, .motion-dirs button:active, .icon:active { transform: scale(.88); }
+.tool:active, .motion-dirs button:active, .icon:active { transform: scale(.88); }
 .dot:active { transform: scale(.85); }
 .dot.active { box-shadow: 0 0 0 3px rgba(255,255,255,.18), 0 0 14px var(--dot); }
 @keyframes pop { 0%{transform:scale(.8)} 45%{transform:scale(1.25)} 100%{transform:scale(1)} }
@@ -307,8 +277,9 @@ button { -webkit-tap-highlight-color: transparent; }
 .anim-slide { animation: slideDir .5s ease; }
 .anim-ring { animation: ringPulse .6s ease-out; }
 .tool.success { background: #1fbf75 !important; border-color:#1fbf75 !important; color:#fff !important; }
+.tool.sound-on { background: var(--gold); border-color: var(--gold); color: #000; box-shadow: 0 0 16px var(--gold-soft); animation: soundPulse 1.6s ease-in-out infinite; }
+@keyframes soundPulse { 50% { box-shadow: 0 0 26px var(--gold-soft); transform: scale(1.07); } }
 .tool.recording { animation: recpulse 1s ease-in-out infinite, ringPulse 1s ease-out infinite; font-size:11px; font-weight:700; }
-.chips button.picked { background: var(--gold); color:#000; border-color:var(--gold); }
 .motion-dirs button.active { transform: scale(1.12); box-shadow: 0 0 16px var(--gold-faint); }
 .toast { opacity:0; transform: translate(-50%,-10px) scale(.94); transition: opacity .3s ease, transform .35s cubic-bezier(.34,1.56,.64,1); }
 .toast.show { opacity:1; transform: translate(-50%,0) scale(1); }
@@ -321,5 +292,5 @@ button { -webkit-tap-highlight-color: transparent; }
 .bar:focus-within { transform: translateX(-50%) translateY(-2px); }
 @media (prefers-reduced-motion: reduce) {
   .anim-pop,.anim-spin,.anim-wiggle,.anim-download,.anim-slide,.anim-ring,.tool.recording { animation: none !important; }
-  .tool,.dot,.chips button,.motion-dirs button,.icon,.toast,.bar { transition: none !important; }
+  .tool,.dot,.motion-dirs button,.icon,.toast,.bar { transition: none !important; }
 }

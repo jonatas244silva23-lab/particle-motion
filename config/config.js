@@ -20,8 +20,8 @@ const HOSTING = "local";
 const PORT = 3000;
 
 // Quantidade de partículas. Reduza se o celular ficar lento.
-const PARTICLES_DESKTOP = 28000;
-const PARTICLES_MOBILE = 12000;
+const PARTICLES_DESKTOP = 40000;
+const PARTICLES_MOBILE = 18000;
 
 // ------------------------------------------------------------------
 // A partir daqui não precisa mexer.
