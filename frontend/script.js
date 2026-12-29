@@ -56,7 +56,7 @@ function start(cfg) {
   /* ---------------------------- Renderer ---------------------------- */
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: true });
   } catch (err) {
     $("fallback").hidden = false;
     return;
@@ -400,6 +400,7 @@ function start(cfg) {
   });
 
   clearBtn.addEventListener("click", () => {
+    animateBtn(clearBtn, "anim-spin");
     clearTimeout(typeTimer);
     input.value = "";
     clearText();
@@ -412,12 +413,33 @@ function start(cfg) {
     const el = $("toast");
     el.textContent = msg;
     el.hidden = false;
+    requestAnimationFrame(() => el.classList.add("show"));
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, 2200);
+    toastTimer = setTimeout(() => {
+      el.classList.remove("show");
+      setTimeout(() => { el.hidden = true; }, 320);
+    }, 2200);
+  }
+  // Feedback animado: reaplica a classe de animação no botão clicado.
+  function animateBtn(btn, cls = "anim-pop") {
+    if (!btn) return;
+    btn.classList.remove(cls);
+    void btn.offsetWidth;
+    btn.classList.add(cls);
+    btn.addEventListener("animationend", () => btn.classList.remove(cls), { once: true });
+  }
+  // Troca o ícone por um check de sucesso por instantes (copiar/baixar).
+  function successBtn(btn, ms = 1400) {
+    if (!btn) return;
+    const original = btn.innerHTML;
+    btn.innerHTML = "&#x2713;";
+    btn.classList.add("success");
+    animateBtn(btn, "anim-pop");
+    setTimeout(() => { btn.innerHTML = original; btn.classList.remove("success"); }, ms);
   }
 
   document.querySelectorAll(".dot").forEach(d =>
-    d.addEventListener("click", () => { applyTheme(d.dataset.theme); burst(0.35); }));
+    d.addEventListener("click", () => { applyTheme(d.dataset.theme); burst(0.35); animateBtn(d, "anim-ring"); }));
 
   const PHRASES = ["ZUKI", "SATANO", "PARTICLE MOTION", "FELIZ NATAL", "2027", "SONHE GRANDE",
                    "NUNCA DESISTA", "MODO DEV", "TERMUX DO ZERO", "BOA NOITE"];
@@ -428,33 +450,110 @@ function start(cfg) {
     demoOn = false;
   }
   document.querySelectorAll(".chips [data-text]").forEach(b =>
-    b.addEventListener("click", () => setText(b.dataset.text)));
-  $("random").addEventListener("click", () =>
-    setText(PHRASES[(Math.random() * PHRASES.length) | 0]));
+    b.addEventListener("click", () => {
+      setText(b.dataset.text);
+      animateBtn(b, "anim-pop");
+      b.classList.add("picked");
+      setTimeout(() => b.classList.remove("picked"), 700);
+    }));
+  $("random").addEventListener("click", (e) => {
+    animateBtn(e.currentTarget, "anim-wiggle");
+    setText(PHRASES[(Math.random() * PHRASES.length) | 0]);
+  });
 
-  $("shot").addEventListener("click", () => {
+  $("shot").addEventListener("click", (e) => {
+    animateBtn(e.currentTarget, "anim-download");
     renderer.render(scene, camera);
     const a = document.createElement("a");
     a.download = "particle-motion.png";
     a.href = canvas.toDataURL("image/png");
     a.click();
-    toast("Imagem baixada \uD83D\uDCF8");
+    successBtn($("shot")); toast("Imagem baixada \uD83D\uDCF8");
   });
 
-  $("share").addEventListener("click", async () => {
+  $("share").addEventListener("click", async (e) => {
+    animateBtn(e.currentTarget, "anim-wiggle");
     const url = new URL(location.href);
     url.search = "";
     if (currentText) url.searchParams.set("t", currentText);
     if (currentTheme !== "gold") url.searchParams.set("tema", currentTheme);
     try {
       await navigator.clipboard.writeText(url.toString());
-      toast("Link copiado! Cola onde quiser \uD83D\uDD17");
+      successBtn($("share")); toast("Link copiado! Cola onde quiser \uD83D\uDD17");
     } catch {
       toast(url.toString());
     }
   });
 
-  $("full").addEventListener("click", () => {
+  /* -------- Movimento do texto (letreiro) + tamanho da partícula -------- */
+  const motion = { dir: "none", speed: 0.35, phase: 0, offX: 0, offY: 0 };
+  document.querySelectorAll(".motion-dirs button").forEach(b =>
+    b.addEventListener("click", () => {
+      motion.dir = b.dataset.dir;
+      if (motion.dir !== "none" && motion.phase === 0) motion.phase = 0.5; // começa no centro
+      document.querySelectorAll(".motion-dirs button").forEach(x =>
+        x.classList.toggle("active", x === b));
+      const slide = { left: ["-7px","0"], right: ["7px","0"], up: ["0","-7px"], down: ["0","7px"], none: ["0","0"] }[motion.dir];
+      b.style.setProperty("--dx", slide[0]); b.style.setProperty("--dy", slide[1]);
+      animateBtn(b, motion.dir === "none" ? "anim-pop" : "anim-slide");
+      demoOn = false;
+      lastTouch = clock;
+    }));
+  $("speed").addEventListener("input", (e) => { motion.speed = e.target.value / 100; });
+  const baseSize = isMobile ? 0.9 : 1.0;
+  $("psize").addEventListener("input", (e) => {
+    material.uniforms.uSize.value = baseSize * (e.target.value / 100);
+  });
+
+  /* ---------------- Gravar vídeo das partículas ---------------- */
+  let recorder = null, recChunks = [], recStart = 0, recTimer = 0;
+  $("record").addEventListener("click", () => {
+    const btn = $("record");
+    if (recorder && recorder.state !== "inactive") { recorder.stop(); return; }
+    if (!canvas.captureStream || typeof MediaRecorder === "undefined") {
+      toast("Seu navegador não suporta gravar vídeo 😕");
+      return;
+    }
+    const mime = ["video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"]
+      .find(m => MediaRecorder.isTypeSupported(m)) || "";
+    try {
+      recorder = new MediaRecorder(canvas.captureStream(30),
+        mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined);
+    } catch {
+      toast("Não consegui iniciar a gravação 😕");
+      return;
+    }
+    recChunks = [];
+    recorder.ondataavailable = (e) => { if (e.data.size) recChunks.push(e.data); };
+    recorder.onstop = () => {
+      clearInterval(recTimer);
+      btn.classList.remove("recording");
+      btn.innerHTML = "&#x1F3A5;";
+      const type = recorder.mimeType || mime || "video/webm";
+      const ext = type.includes("mp4") ? "mp4" : "webm";
+      const blob = new Blob(recChunks, { type });
+      const a = document.createElement("a");
+      a.download = `particle-motion.${ext}`;
+      a.href = URL.createObjectURL(blob);
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      successBtn(btn); toast(`Vídeo baixado (.${ext}) 🎥`);
+    };
+    recorder.start(250);
+    recStart = Date.now();
+    btn.classList.add("recording"); animateBtn(btn, "anim-pop");
+    const tick = () => {
+      const s = Math.floor((Date.now() - recStart) / 1000);
+      btn.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      if (s >= 60) recorder.stop(); // limite de 1 minuto
+    };
+    tick();
+    recTimer = setInterval(tick, 500);
+    toast("Gravando… toca de novo pra parar 🎥");
+  });
+
+  $("full").addEventListener("click", (e) => {
+    animateBtn(e.currentTarget, "anim-spin");
     if (document.fullscreenElement) document.exitFullscreen();
     else document.documentElement.requestFullscreen?.();
   });
@@ -584,6 +683,19 @@ function start(cfg) {
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
 
+    // Movimento do texto: desloca a formação inteira e dá a volta (letreiro)
+    if (motion.dir !== "none" && currentText) {
+      motion.phase += dt * (0.02 + motion.speed * 0.16);
+      if (motion.phase > 1) motion.phase -= 1;
+      const p = motion.phase * 2 - 1; // -1 .. 1
+      const rangeX = visW * 0.95, rangeY = visH * 0.85;
+      motion.offX = motion.dir === "left" ? -p * rangeX : motion.dir === "right" ? p * rangeX : 0;
+      motion.offY = motion.dir === "up" ? p * rangeY : motion.dir === "down" ? -p * rangeY : 0;
+    } else {
+      motion.offX *= 0.92;
+      motion.offY *= 0.92;
+    }
+
     if (pointer.active) updateMouseWorld();
     const mActive = pointer.active;
     const mx = mouseWorld.x;
@@ -615,8 +727,8 @@ function start(cfg) {
         const k = STIFF_MIN + (STIFF_MAX - STIFF_MIN) * u * u;
         c = 1.3 * Math.sqrt(k);
         const w = wobAmp * u; // continua "respirando" depois de formar as letras
-        const gx = tgt[i3] + Math.sin(clock * 1.7 + s * 60) * w;
-        const gy = tgt[i3 + 1] + Math.cos(clock * 1.3 + s * 80) * w;
+        const gx = tgt[i3] + motion.offX + Math.sin(clock * 1.7 + s * 60) * w;
+        const gy = tgt[i3 + 1] + motion.offY + Math.cos(clock * 1.3 + s * 80) * w;
         const gz = tgt[i3 + 2] + Math.sin(clock * 1.1 + s * 40) * w;
         ax = (gx - x) * k;
         ay = (gy - y) * k;

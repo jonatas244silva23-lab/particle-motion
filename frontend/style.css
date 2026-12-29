@@ -229,3 +229,97 @@ html, body {
   .tool { width: 34px; height: 34px; font-size: 14px; }
   .hint { display: none; }
 }
+
+/* ---------- movimento do texto / gravação ---------- */
+.motion {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 64px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: min(620px, calc(100vw - 24px));
+  padding: 8px 14px;
+  border: 1px solid var(--gold-faint);
+  border-radius: 999px;
+  background: rgba(0,0,0,.55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  z-index: 5;
+  font-size: 11px;
+  letter-spacing: .1em;
+  color: var(--gold-soft);
+  user-select: none;
+}
+.motion-label { text-transform: uppercase; }
+.motion-dirs { display: flex; gap: 5px; }
+.motion-dirs button {
+  width: 32px; height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--gold-faint);
+  background: transparent;
+  color: var(--gold-soft);
+  font-size: 15px;
+  cursor: pointer;
+  transition: all .15s ease;
+}
+.motion-dirs button:hover { color: var(--gold); border-color: var(--gold-soft); }
+.motion-dirs button.active { background: var(--gold); color: #000; border-color: var(--gold); }
+.slider { display: flex; align-items: center; gap: 7px; text-transform: uppercase; }
+.slider input[type="range"] { width: 84px; accent-color: var(--gold); cursor: pointer; }
+.tool.recording { background: #ff3355; color: #fff; border-color: #ff3355; animation: recpulse 1s ease-in-out infinite; }
+@keyframes recpulse { 50% { opacity: .55; } }
+.chips { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 122px); }
+.hint { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 170px); }
+@media (max-width: 600px) {
+  .motion { gap: 8px; padding: 7px 10px; border-radius: 22px; }
+  .motion-label { display: none; }
+  .slider input[type="range"] { width: 62px; }
+  .chips { bottom: calc(max(20px, env(safe-area-inset-bottom)) + 132px); }
+}
+
+/* ---------- animações de feedback dos botões ---------- */
+button { -webkit-tap-highlight-color: transparent; }
+.tool, .dot, .chips button, .motion-dirs button, .icon {
+  position: relative;
+  transition: transform .18s cubic-bezier(.34,1.56,.64,1), background .2s ease,
+    border-color .2s ease, color .2s ease, box-shadow .25s ease, opacity .2s ease;
+  will-change: transform;
+}
+.tool:hover, .motion-dirs button:hover { transform: translateY(-2px) scale(1.06); box-shadow: 0 6px 18px var(--gold-faint); }
+.chips button:hover { transform: translateY(-2px); }
+.tool:active, .chips button:active, .motion-dirs button:active, .icon:active { transform: scale(.88); }
+.dot:active { transform: scale(.85); }
+.dot.active { box-shadow: 0 0 0 3px rgba(255,255,255,.18), 0 0 14px var(--dot); }
+@keyframes pop { 0%{transform:scale(.8)} 45%{transform:scale(1.25)} 100%{transform:scale(1)} }
+@keyframes spinOnce { from{transform:rotate(0)} to{transform:rotate(360deg)} }
+@keyframes wiggle { 0%,100%{transform:rotate(0)} 25%{transform:rotate(-14deg) scale(1.12)} 75%{transform:rotate(14deg) scale(1.12)} }
+@keyframes bounceDown { 0%{transform:translateY(0)} 35%{transform:translateY(5px) scale(.94)} 70%{transform:translateY(-3px)} 100%{transform:translateY(0)} }
+@keyframes slideDir { 0%{transform:translate(0,0) scale(1)} 50%{transform:translate(var(--dx,0),var(--dy,0)) scale(1.18)} 100%{transform:translate(0,0) scale(1)} }
+@keyframes ringPulse { 0%{box-shadow:0 0 0 0 var(--gold-soft)} 100%{box-shadow:0 0 0 14px transparent} }
+.anim-pop { animation: pop .45s cubic-bezier(.34,1.56,.64,1); }
+.anim-spin { animation: spinOnce .55s ease; }
+.anim-wiggle { animation: wiggle .45s ease; }
+.anim-download { animation: bounceDown .55s ease; }
+.anim-slide { animation: slideDir .5s ease; }
+.anim-ring { animation: ringPulse .6s ease-out; }
+.tool.success { background: #1fbf75 !important; border-color:#1fbf75 !important; color:#fff !important; }
+.tool.recording { animation: recpulse 1s ease-in-out infinite, ringPulse 1s ease-out infinite; font-size:11px; font-weight:700; }
+.chips button.picked { background: var(--gold); color:#000; border-color:var(--gold); }
+.motion-dirs button.active { transform: scale(1.12); box-shadow: 0 0 16px var(--gold-faint); }
+.toast { opacity:0; transform: translate(-50%,-10px) scale(.94); transition: opacity .3s ease, transform .35s cubic-bezier(.34,1.56,.64,1); }
+.toast.show { opacity:1; transform: translate(-50%,0) scale(1); }
+.toast[hidden] { display:none; }
+.slider input[type="range"] { transition: filter .2s ease; }
+.slider input[type="range"]:hover, .slider input[type="range"]:active { filter: brightness(1.5) drop-shadow(0 0 6px var(--gold-soft)); }
+.slider { transition: color .2s ease, transform .2s ease; }
+.slider:active { color: var(--gold); transform: scale(1.05); }
+.bar { transition: border-color .25s ease, box-shadow .25s ease, transform .3s cubic-bezier(.34,1.56,.64,1); }
+.bar:focus-within { transform: translateX(-50%) translateY(-2px); }
+@media (prefers-reduced-motion: reduce) {
+  .anim-pop,.anim-spin,.anim-wiggle,.anim-download,.anim-slide,.anim-ring,.tool.recording { animation: none !important; }
+  .tool,.dot,.chips button,.motion-dirs button,.icon,.toast,.bar { transition: none !important; }
+}

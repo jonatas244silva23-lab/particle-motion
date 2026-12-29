@@ -33,6 +33,7 @@
       <button type="button" class="dot" data-theme="green" style="--dot:#33ff99" aria-label="Verde" title="Verde"></button>
     </div>
     <button type="button" id="shot" class="tool" aria-label="Baixar imagem" title="Baixar imagem">&#x1F4F8;</button>
+    <button type="button" id="record" class="tool" aria-label="Gravar vídeo" title="Gravar vídeo">&#x1F3A5;</button>
     <button type="button" id="share" class="tool" aria-label="Copiar link" title="Copiar link">&#x1F517;</button>
     <button type="button" id="full" class="tool" aria-label="Tela cheia" title="Tela cheia">&#x26F6;</button>
   </nav>
@@ -43,6 +44,23 @@
     <button type="button" data-text="FELIZ NATAL">&#x1F384; FELIZ NATAL</button>
     <button type="button" data-text="2027">2027</button>
     <button type="button" id="random">&#x1F3B2; Surpreende-me</button>
+  </div>
+
+  <div class="motion" aria-label="Movimento do texto">
+    <span class="motion-label">Movimento</span>
+    <div class="motion-dirs" role="group" aria-label="Direção do movimento">
+      <button type="button" data-dir="none" class="active" title="Parado" aria-label="Parado">&#x23F8;</button>
+      <button type="button" data-dir="left" title="Passando para a esquerda" aria-label="Para a esquerda">&#x2190;</button>
+      <button type="button" data-dir="right" title="Passando para a direita" aria-label="Para a direita">&#x2192;</button>
+      <button type="button" data-dir="up" title="Subindo" aria-label="Para cima">&#x2191;</button>
+      <button type="button" data-dir="down" title="Descendo" aria-label="Para baixo">&#x2193;</button>
+    </div>
+    <label class="slider" title="Velocidade do movimento">Velocidade
+      <input id="speed" type="range" min="0" max="100" value="35" aria-label="Velocidade do movimento">
+    </label>
+    <label class="slider" title="Tamanho das partículas">Partícula
+      <input id="psize" type="range" min="40" max="220" value="100" aria-label="Tamanho das partículas">
+    </label>
   </div>
 
   <p id="toast" class="toast" hidden></p>
