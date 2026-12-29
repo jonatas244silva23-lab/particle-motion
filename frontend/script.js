@@ -10,7 +10,7 @@ const DEFAULTS = {
   projectName: "PARTICLE MOTION",
   domain: "localhost",
   url: "",
-  particles: { desktop: 40000, mobile: 18000 },
+  particles: { desktop: 60000, mobile: 28000 },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -50,8 +50,7 @@ function start(cfg) {
   }
 
   const N = Math.max(1000, isMobile ? cfg.particles.mobile : cfg.particles.desktop);
-  const AMBIENT_EVERY = 10;                       // 1 em cada 10 partículas fica solta ao redor do texto
-  const M = N - Math.floor(N / AMBIENT_EVERY);    // partículas que formam o texto
+  const M = N; // todas as partículas da bolinha podem formar o texto; nada sobra no fundo
 
   /* ---------------------------- Renderer ---------------------------- */
   let renderer;
@@ -163,7 +162,7 @@ function start(cfg) {
         float amb = mix(uAmbient, 1.0, aGlow);
         gl_PointSize = aSize * uSize * uPR * (14.0 / -mv.z) * mix(1.05, 0.55, aGlow) * mix(0.3, 1.0, amb);
         vColor = aColor;
-        vAlpha = mix(0.5, 0.72, aGlow) * tw * depth * amb * amb;
+        vAlpha = mix(0.5, 0.46, aGlow) * tw * depth * amb * amb;
       }
     `,
     fragmentShader: /* glsl */ `
@@ -333,8 +332,8 @@ function start(cfg) {
     // A quantidade cresce com o texto, mas tem teto — legibilidade primeiro.
     const chars = text.replace(/ /g, "").length;
     const target = Math.min(M, Math.round(Math.min(
-      isMobile ? 6500 : 9000,
-      Math.max(1300, chars * (isMobile ? 430 : 560))
+      isMobile ? 16000 : 26000,
+      Math.max(3500, chars * (isMobile ? 950 : 1300))
     )));
     const step = Math.max(2, Math.sqrt(L / target));
     const pts = [];
@@ -373,8 +372,8 @@ function start(cfg) {
     sampler.width = S; sampler.height = S;
     const scale = glyphH / FONT;
     const visible = chars.filter(c => c !== " ").length || 1;
-    const perChar = Math.max(90, Math.min(isMobile ? 430 : 560,
-      Math.floor((isMobile ? 6500 : 9000) / visible)));
+    const perChar = Math.max(160, Math.min(isMobile ? 950 : 1300,
+      Math.floor((isMobile ? 16000 : 26000) / visible)));
     const pts = [], pointChar = [];
     chars.forEach((ch, idx) => {
       if (ch === " ") return; // espaço é só um vão na fila
@@ -447,7 +446,6 @@ function start(cfg) {
     let k = 0, eligible = 0;
     for (let r = 0; r < N; r++) {
       const p = order[r];
-      if (r % AMBIENT_EVERY === AMBIENT_EVERY - 1) { active[p] = 0; streamChar[p] = -1; continue; }
       const e = eligible++;
       // Espalha as partículas do texto entre todas, sem concentrar de um lado.
       const chosen = k < count && Math.floor((e + 1) * count / M) > Math.floor(e * count / M);
@@ -543,10 +541,10 @@ function start(cfg) {
     hintEl.classList.add("hidden");
     if (live) {
       pending = null;
-      assign(layout, clock, 0.25);               // as partículas fluem direto para o novo texto
+      assign(layout, clock, 0.06);               // as partículas fluem direto para o novo texto
     } else {
       burst(1.1);                                // 1) desfaz o que existia
-      pending = { layout, at: clock + 0.38 };    // 2) depois forma o novo texto
+      pending = { layout, at: clock + 0.10 };    // 2) depois forma o novo texto
     }
   }
 
@@ -673,7 +671,7 @@ function start(cfg) {
         const layout = buildLayout(currentText); // stream ou bloco, conforme a direção
         if (layout) {
           flowD = 0;
-          assign(layout, clock, 0.15);
+          assign(layout, clock, 0.04);
           if (motion.dir !== "none") snapToStream(); // nasce na fila, entrando pelo canto
         }
       } else motion.needsReset = motion.dir !== "none";
@@ -890,7 +888,7 @@ function start(cfg) {
     burst(1.4);
     if (currentText) {
       const layout = buildLayout(currentText);
-      if (layout) pending = { layout, at: clock + 0.45 };
+      if (layout) pending = { layout, at: clock + 0.12 };
     }
   });
 
@@ -949,14 +947,14 @@ function start(cfg) {
       measure();
       if (currentText && !pending) {
         const layout = buildLayout(currentText);
-        if (layout) assign(layout, clock, 0.2);
+        if (layout) assign(layout, clock, 0.04);
       }
     }, 120);
   });
 
   /* ------------------------------ Loop ------------------------------ */
-  const STIFF_MIN = 6;
-  const STIFF_MAX = 26;
+  const STIFF_MIN = 55;
+  const STIFF_MAX = 120;
   let last = 0;
   let camX = 0, camY = 0;
   let warm = 0, acc = 0, accN = 0;
@@ -996,7 +994,7 @@ function start(cfg) {
 
     // Terminou a "explosão": forma o novo texto.
     if (pending && clock >= pending.at) {
-      assign(pending.layout, clock, 0.55);
+      assign(pending.layout, clock, 0.10);
       pending = null;
     }
 
@@ -1032,7 +1030,7 @@ function start(cfg) {
     const SWIRL = 0.7;
     const AMB_DAMP = 1.4;
     const wobAmp = R * 0.012;
-    const glowStep = dt * 3;
+    const glowStep = dt * 9;
 
     for (let i = 0; i < N; i++) {
       const i3 = i * 3;
@@ -1043,10 +1041,10 @@ function start(cfg) {
 
       if (active[i] === 1 && clock >= startAt[i]) {
         // Voando até / permanecendo no alvo do texto (mola suave que enrijece com o tempo)
-        let u = (clock - startAt[i]) * 0.9;
+        let u = (clock - startAt[i]) * 4.5;
         if (u > 1) u = 1;
         const k = STIFF_MIN + (STIFF_MAX - STIFF_MIN) * u * u;
-        c = 1.3 * Math.sqrt(k);
+        c = 1.75 * Math.sqrt(k);
         const w = wobAmp * u; // continua "respirando" depois de formar as letras
         let ox = 0, oy = 0;
         if (streamMode && streamChar[i] >= 0) {
@@ -1076,6 +1074,7 @@ function start(cfg) {
         ax = x * away + Math.sin(clock * 0.5 + s * 6.283) * A * 0.15;
         ay = y * away + Math.cos(clock * 0.43 + s * 12.0) * A * 0.15;
         az = (-visH * 0.9 - z) * 2.5;
+        if (glow[i] > 0) { glow[i] -= glowStep; if (glow[i] < 0) glow[i] = 0; }
       } else {
         // Nuvem: campo de fluxo suave + leve atração ao centro + giro
         c = AMB_DAMP;
@@ -1111,9 +1110,9 @@ function start(cfg) {
     }
 
     // Ambiente some (quase invisível) quando há texto; volta sem texto
-    const ambTarget = (currentText || pending) ? 0.04 : 1;
+    const ambTarget = (currentText || pending) ? 0 : 1;
     const ambU = material.uniforms.uAmbient;
-    ambU.value += (ambTarget - ambU.value) * Math.min(1, dt * 4);
+    ambU.value += (ambTarget - ambU.value) * Math.min(1, dt * 10);
 
     posAttr.needsUpdate = true;
     glowAttr.needsUpdate = true;
