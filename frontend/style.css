@@ -337,3 +337,35 @@ button { -webkit-tap-highlight-color: transparent; }
   .dot { width: 18px; height: 18px; }
 }
 @media (prefers-reduced-motion: reduce) { .tools-panel, .themes { transition: none; animation: none; } }
+
+/* ---------- botão de cor separado + paleta completa ---------- */
+.color-picker {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  right: 60px;
+  z-index: 6;
+}
+.color-btn { animation: ringPulse 2.4s ease-out infinite; }
+.themes {
+  position: absolute; right: 0; top: calc(100% + 10px);
+  transform: none; flex-direction: column; align-items: stretch; gap: 10px;
+  padding: 12px; border-radius: 20px;
+  animation: pop .32s cubic-bezier(.34,1.56,.64,1);
+}
+.themes-row { display: flex; gap: 9px; justify-content: center; }
+.themes .dot { width: 24px; height: 24px; }
+.custom-color {
+  display: flex; align-items: center; gap: 9px; cursor: pointer;
+  padding: 7px 10px; border: 1px solid var(--gold-faint); border-radius: 999px;
+  color: var(--gold); font-size: 12px; letter-spacing: .06em; white-space: nowrap;
+  transition: background .2s ease, transform .18s cubic-bezier(.34,1.56,.64,1);
+}
+.custom-color:hover { background: var(--gold-faint); transform: scale(1.04); }
+.custom-color input[type="color"] {
+  width: 34px; height: 34px; padding: 0; border: 2px solid rgba(255,255,255,.85);
+  border-radius: 50%; background: none; cursor: pointer; overflow: hidden;
+}
+.custom-color input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.custom-color input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+@media (max-width: 600px) { .color-picker { right: 56px; } }
+@media (prefers-reduced-motion: reduce) { .color-btn { animation: none; } }

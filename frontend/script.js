@@ -95,6 +95,8 @@ function start(cfg) {
   const seed = new Float32Array(N);
   const glow = new Float32Array(N);          // 0 = nuvem (mais fraca), 1 = texto (mais brilhante)
   const aSize = new Float32Array(N);
+  const streamChar = new Int32Array(N).fill(-1); // índice da letra no fluxo (letreiro), -1 = fora
+  const prevAxis = new Float32Array(N);          // posição anterior do alvo no eixo (detecta wrap)
   const aColor = new Float32Array(N * 3);
 
   const PALETTE = [
@@ -140,6 +142,7 @@ function start(cfg) {
       uTime: { value: 0 },
       uPR: { value: dpr },
       uSize: { value: isMobile ? 1.15 : 1.2 },
+      uAmbient: { value: 1 }, // 1 = nuvem cheia (sem texto); ~0 = some pra não tampar o texto
     },
     vertexShader: /* glsl */ `
       attribute float aSize;
@@ -149,6 +152,7 @@ function start(cfg) {
       uniform float uTime;
       uniform float uPR;
       uniform float uSize;
+      uniform float uAmbient;
       varying vec3 vColor;
       varying float vAlpha;
       void main() {
@@ -156,9 +160,10 @@ function start(cfg) {
         gl_Position = projectionMatrix * mv;
         float tw = 0.75 + 0.25 * sin(uTime * (1.5 + aSeed * 2.0) + aSeed * 50.0);
         float depth = clamp(1.15 - (-mv.z - 10.0) / 20.0, 0.4, 1.0);
-        gl_PointSize = aSize * uSize * uPR * (14.0 / -mv.z) * mix(1.05, 0.55, aGlow);
+        float amb = mix(uAmbient, 1.0, aGlow);
+        gl_PointSize = aSize * uSize * uPR * (14.0 / -mv.z) * mix(1.05, 0.55, aGlow) * mix(0.3, 1.0, amb);
         vColor = aColor;
-        vAlpha = mix(0.5, 0.72, aGlow) * tw * depth;
+        vAlpha = mix(0.5, 0.72, aGlow) * tw * depth * amb * amb;
       }
     `,
     fragmentShader: /* glsl */ `
@@ -192,7 +197,7 @@ function start(cfg) {
   let currentTheme = "gold";
   function applyTheme(name) {
     const th = THEMES[name] || THEMES.gold;
-    currentTheme = THEMES[name] ? name : "gold";
+    currentTheme = THEMES[name] ? name : "gold"; customHex = null;
     for (let i = 0; i < N; i++) {
       const c = th.palette[(Math.random() * th.palette.length) | 0];
       const v = 0.85 + Math.random() * 0.15;
@@ -206,6 +211,33 @@ function start(cfg) {
     document.querySelectorAll(".dot").forEach(d => d.classList.toggle("active", d.dataset.theme === currentTheme));
     const cc = document.querySelector(".color-current");
     if (cc) cc.style.background = th.css;
+  }
+
+  let customHex = null;
+  function applyCustomColor(hex) {
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) return;
+    customHex = hex.toLowerCase();
+    currentTheme = "custom";
+    const n = parseInt(hex.slice(1), 16);
+    const base = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+    const mixW = (c, k) => c.map(v => v + (1 - v) * k);
+    const palette = [base, mixW(base, .35), mixW(base, .65), base.map(v => v * .65)];
+    for (let i = 0; i < N; i++) {
+      const c = palette[(Math.random() * palette.length) | 0];
+      const v = 0.85 + Math.random() * 0.15;
+      aColor[i*3] = c[0]*v; aColor[i*3+1] = c[1]*v; aColor[i*3+2] = c[2]*v;
+    }
+    geometry.attributes.aColor.needsUpdate = true;
+    const [r, g, b] = base.map(v => Math.round(v * 255));
+    const root = document.documentElement.style;
+    root.setProperty("--gold", hex);
+    root.setProperty("--gold-soft", `rgba(${r},${g},${b},.35)`);
+    root.setProperty("--gold-faint", `rgba(${r},${g},${b},.14)`);
+    document.querySelectorAll(".dot").forEach(d => d.classList.remove("active"));
+    const cc = document.querySelector(".color-current");
+    if (cc) cc.style.background = hex;
+    const picker = $("customColor");
+    if (picker) picker.value = hex;
   }
 
   const points = new THREE.Points(geometry, material);
@@ -249,6 +281,7 @@ function start(cfg) {
   function buildLayout(raw) {
     const text = raw.trim().replace(/\s+/g, " ");
     if (!text) return null;
+    if (typeof motion !== "undefined" && motion.dir !== "none") return buildStreamLayout(text);
 
     const maxLines = isMobile ? 4 : 3;
     let size = 220;
@@ -325,6 +358,67 @@ function start(cfg) {
     return { tg, count, w: wpx * scale, h: hpx * scale };
   }
 
+
+  /** Letreiro LED: cada letra é amostrada sozinha, numa célula própria.
+      Os alvos ficam relativos ao centro da letra; quem posiciona cada letra
+      na fila (uma atrás da outra, entrando pelo canto) é o loop, via streamChar. */
+  function buildStreamLayout(text) {
+    const horizontal = motion.dir === "left" || motion.dir === "right";
+    const chars = [...text];
+    const glyphH = horizontal
+      ? Math.min(visH * 0.30, visW * 0.34)
+      : Math.min(visH * 0.22, visW * 0.55);
+    const advance = horizontal ? glyphH * 0.72 : glyphH * 1.12;
+    const S = 240, FONT = 170;
+    sampler.width = S; sampler.height = S;
+    const scale = glyphH / FONT;
+    const visible = chars.filter(c => c !== " ").length || 1;
+    const perChar = Math.max(90, Math.min(isMobile ? 430 : 560,
+      Math.floor((isMobile ? 6500 : 9000) / visible)));
+    const pts = [], pointChar = [];
+    chars.forEach((ch, idx) => {
+      if (ch === " ") return; // espaço é só um vão na fila
+      sctx.clearRect(0, 0, S, S);
+      sctx.font = `700 ${FONT}px ${FONT_FAMILY}`;
+      sctx.fillStyle = "#fff";
+      sctx.textAlign = "center";
+      sctx.textBaseline = "middle";
+      sctx.fillText(ch, S / 2, S / 2 + FONT * 0.04);
+      const data = sctx.getImageData(0, 0, S, S).data;
+      let lit = 0;
+      for (let i = 3; i < data.length; i += 4) if (data[i] > 140) lit++;
+      if (!lit) return;
+      const step = Math.max(2, Math.sqrt(lit / perChar));
+      for (let y = step / 2; y < S; y += step) {
+        for (let x = step / 2; x < S; x += step) {
+          const xi = Math.min(S - 1, Math.round(x)), yi = Math.min(S - 1, Math.round(y));
+          if (data[(yi * S + xi) * 4 + 3] > 140) {
+            pts.push([(x - S / 2) * scale, -(y - S / 2) * scale]);
+            pointChar.push(idx);
+          }
+        }
+      }
+    });
+    if (!pts.length) return null;
+    const count = Math.min(pts.length, M);
+    const tg = new Float32Array(count * 3);
+    const pc = new Uint16Array(count);
+    const depth = visH * 0.03;
+    for (let k = 0; k < count; k++) {
+      const src = Math.floor(k * pts.length / count);
+      tg[k * 3] = pts[src][0];
+      tg[k * 3 + 1] = pts[src][1];
+      tg[k * 3 + 2] = (Math.random() - 0.5) * depth;
+      pc[k] = pointChar[src];
+    }
+    return {
+      tg, count, pointChar: pc,
+      w: horizontal ? chars.length * advance : glyphH,
+      h: horizontal ? glyphH : chars.length * advance,
+      stream: { nChars: chars.length, advance, glyph: glyphH, horizontal },
+    };
+  }
+
   /** Distribui os alvos entre as partículas (ordenando por X para voos mais limpos). */
   function assign(layout, t, maxDelay) {
     const { tg } = layout;
@@ -332,6 +426,15 @@ function start(cfg) {
     textW = layout.w || 0;
     textH = layout.h || 0;
     const bornOffscreen = typeof motion !== "undefined" && motion.dir !== "none" && motion.needsReset;
+    streamMode = !!layout.stream;
+    if (layout.stream) {
+      streamN = layout.stream.nChars;
+      streamAdvance = layout.stream.advance;
+      streamGlyph = layout.stream.glyph;
+      streamHorizontal = layout.stream.horizontal;
+      if (bornOffscreen) flowD = 0;
+      computeCharAxis();
+    }
 
     const order = new Uint32Array(N);
     for (let i = 0; i < N; i++) order[i] = i;
@@ -344,19 +447,62 @@ function start(cfg) {
     let k = 0, eligible = 0;
     for (let r = 0; r < N; r++) {
       const p = order[r];
-      if (r % AMBIENT_EVERY === AMBIENT_EVERY - 1) { active[p] = 0; continue; }
+      if (r % AMBIENT_EVERY === AMBIENT_EVERY - 1) { active[p] = 0; streamChar[p] = -1; continue; }
       const e = eligible++;
       // Espalha as partículas do texto entre todas, sem concentrar de um lado.
       const chosen = k < count && Math.floor((e + 1) * count / M) > Math.floor(e * count / M);
-      if (!chosen) { active[p] = 0; continue; }
+      if (!chosen) { active[p] = 0; streamChar[p] = -1; continue; }
       const target = tOrder[k++];
       tgt[p * 3] = tg[target * 3];
       tgt[p * 3 + 1] = tg[target * 3 + 1];
       tgt[p * 3 + 2] = tg[target * 3 + 2];
       startAt[p] = t + Math.random() * maxDelay;
       active[p] = 1;
+      streamChar[p] = layout.pointChar ? layout.pointChar[target] : -1;
+      prevAxis[p] = streamMode && streamChar[p] >= 0
+        ? (streamHorizontal ? charAxisX[streamChar[p]] : charAxisY[streamChar[p]]) : 0;
     }
-    if (bornOffscreen) { motion.needsReset = false; motionReset(true); }
+    if (bornOffscreen) { motion.needsReset = false; snapToStream(); }
+  }
+
+  /* Estado do fluxo do letreiro (letra por letra em fila) */
+  let streamMode = false, streamN = 0, streamAdvance = 1, streamGlyph = 1;
+  let streamHorizontal = true, flowD = 0;
+  let charAxisX = new Float32Array(0), charAxisY = new Float32Array(0);
+  function streamCycle() {
+    const vis = streamHorizontal ? visW : visH;
+    return vis + streamGlyph + Math.max(0, streamN - 1) * streamAdvance + streamAdvance * 2.5;
+  }
+  // Posição de cada letra no eixo: s = quanto ela já viajou desde a entrada.
+  // A letra i entra advance depois da anterior (fila), e o wrap só acontece
+  // fora da tela (na entrada), então nada volta pra trás visível.
+  function computeCharAxis() {
+    if (charAxisX.length < streamN) {
+      charAxisX = new Float32Array(streamN);
+      charAxisY = new Float32Array(streamN);
+    }
+    const cycle = streamCycle();
+    const dir = typeof motion !== "undefined" ? motion.dir : "left";
+    for (let i = 0; i < streamN; i++) {
+      let sv = (flowD - i * streamAdvance) % cycle;
+      if (sv < 0) sv += cycle;
+      if (dir === "left")       { charAxisX[i] =  visW / 2 + streamGlyph / 2 - sv; charAxisY[i] = 0; }
+      else if (dir === "right") { charAxisX[i] = -visW / 2 - streamGlyph / 2 + sv; charAxisY[i] = 0; }
+      else if (dir === "up")    { charAxisX[i] = 0; charAxisY[i] = -visH / 2 - streamGlyph / 2 + sv; }
+      else                      { charAxisX[i] = 0; charAxisY[i] =  visH / 2 + streamGlyph / 2 - sv; }
+    }
+  }
+  function snapToStream() {
+    if (!streamMode) return;
+    computeCharAxis();
+    for (let i = 0; i < N; i++) {
+      if (active[i] !== 1 || streamChar[i] < 0) continue;
+      pos[i * 3] = tgt[i * 3] + charAxisX[streamChar[i]];
+      pos[i * 3 + 1] = tgt[i * 3 + 1] + charAxisY[streamChar[i]];
+      pos[i * 3 + 2] = tgt[i * 3 + 2];
+      vel[i * 3] = vel[i * 3 + 1] = vel[i * 3 + 2] = 0;
+      prevAxis[i] = streamHorizontal ? charAxisX[streamChar[i]] : charAxisY[streamChar[i]];
+    }
   }
 
   let onBurstSound = null; // ligado pelo módulo de som, mais abaixo
@@ -479,7 +625,6 @@ function start(cfg) {
     e.currentTarget.setAttribute("aria-label", open ? "Fechar ferramentas" : "Abrir ferramentas");
     $("toolsPanel").setAttribute("aria-hidden", String(!open));
     animateBtn(e.currentTarget, "anim-pop");
-    if (!open) { $("themes").hidden = true; $("colorBtn").setAttribute("aria-expanded", "false"); }
   });
   $("colorBtn").addEventListener("click", (e) => {
     const themes = $("themes");
@@ -487,6 +632,9 @@ function start(cfg) {
     e.currentTarget.setAttribute("aria-expanded", String(!themes.hidden));
     animateBtn(e.currentTarget, "anim-pop");
   });
+
+  $("customColor").addEventListener("input", (e) => applyCustomColor(e.target.value));
+  $("customColor").addEventListener("change", () => { burst(0.35); animateBtn($("colorBtn"), "anim-ring"); });
 
   $("shot").addEventListener("click", (e) => {
     animateBtn(e.currentTarget, "anim-download");
@@ -503,7 +651,7 @@ function start(cfg) {
     const url = new URL(location.href);
     url.search = "";
     if (currentText) url.searchParams.set("t", currentText);
-    if (currentTheme !== "gold") url.searchParams.set("tema", currentTheme);
+    if (customHex) url.searchParams.set("cor", customHex.slice(1)); else if (currentTheme !== "gold") url.searchParams.set("tema", currentTheme);
     try {
       await navigator.clipboard.writeText(url.toString());
       successBtn($("share")); toast("Link copiado! Cola onde quiser \uD83D\uDD17");
@@ -512,43 +660,23 @@ function start(cfg) {
     }
   });
 
-  /* -------- Movimento do texto (letreiro) + tamanho da partícula --------
-     Letreiro de verdade: as letras entram por um canto, atravessam a tela
-     uma a uma e, quando a última sai pelo outro lado, o ciclo recomeça do
-     mesmo canto de entrada — nunca volta pra trás. O salto do ciclo só
-     acontece com o texto inteiro fora da tela (margem extra), e as
-     partículas são teleportadas junto, então nada atravessa a tela ao contrário. */
-  const motion = { dir: "none", speed: 0.35, offX: 0, offY: 0, needsReset: false };
-  function motionSpan() {
-    const marginX = visW * 0.25, marginY = visH * 0.25;
-    return {
-      x: visW + textW + marginX,
-      y: visH + textH + marginY,
-    };
-  }
-  // Coloca a formação inteira fora da tela, no canto de entrada da direção.
-  function motionReset(force = false) {
-    const span = motionSpan();
-    motion.offX = motion.dir === "left" ? span.x / 2 : motion.dir === "right" ? -span.x / 2 : 0;
-    motion.offY = motion.dir === "up" ? -span.y / 2 : motion.dir === "down" ? span.y / 2 : 0;
-    snapToTargets(force);
-  }
-  // Teleporta as partículas do texto para os alvos já deslocados (fora da tela).
-  function snapToTargets(force = false) {
-    for (let i = 0; i < N; i++) {
-      if (active[i] !== 1 || (!force && clock < startAt[i])) continue;
-      pos[i * 3] = tgt[i * 3] + motion.offX;
-      pos[i * 3 + 1] = tgt[i * 3 + 1] + motion.offY;
-      pos[i * 3 + 2] = tgt[i * 3 + 2];
-      vel[i * 3] = vel[i * 3 + 1] = vel[i * 3 + 2] = 0;
-    }
-  }
+  /* -------- Movimento do texto (letreiro LED) + tamanho da partícula --------
+     NÃO é o bloco inteiro passando: é letra por letra em fila, uma atrás
+     da outra, entrando pelo canto, atravessando devagar e saindo pelo outro
+     canto, em fluxo contínuo (a frase repete com um vão). Parado (⏸) o
+     texto volta a ser o bloco central legível. */
+  const motion = { dir: "none", speed: 0.35, needsReset: false };
   document.querySelectorAll(".motion-dirs button").forEach(b =>
     b.addEventListener("click", () => {
       motion.dir = b.dataset.dir;
-      if (motion.dir === "none") { motion.offX = 0; motion.offY = 0; }
-      else if (currentText) motionReset(); // começa entrando pelo canto, letra a letra
-      else motion.needsReset = true; // próximo texto já nasce entrando pelo canto
+      if (currentText) {
+        const layout = buildLayout(currentText); // stream ou bloco, conforme a direção
+        if (layout) {
+          flowD = 0;
+          assign(layout, clock, 0.15);
+          if (motion.dir !== "none") snapToStream(); // nasce na fila, entrando pelo canto
+        }
+      } else motion.needsReset = motion.dir !== "none";
       document.querySelectorAll(".motion-dirs button").forEach(x =>
         x.classList.toggle("active", x === b));
       const slide = { left: ["-7px","0"], right: ["7px","0"], up: ["0","-7px"], down: ["0","7px"], none: ["0","0"] }[motion.dir];
@@ -776,7 +904,7 @@ function start(cfg) {
 
   // Permite abrir direto com ?t=Texto (útil para testar)
   const params = new URLSearchParams(location.search);
-  if (params.get("tema")) applyTheme(params.get("tema"));
+  if (params.get("cor")) applyCustomColor("#" + params.get("cor")); else if (params.get("tema")) applyTheme(params.get("tema"));
   const initial = params.get("t");
   if (initial) demoOn = false;
   if (initial) {
@@ -882,27 +1010,11 @@ function start(cfg) {
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
 
-    // Letreiro: offset anda sempre na mesma direção; ao sair inteiro da
-    // tela, volta pro canto de entrada (salto invisível, fora da tela).
-    if (motion.dir !== "none" && currentText) {
-      const span = motionSpan();
-      const v = visH * (0.03 + motion.speed * 0.22); // unidades do mundo / s
-      if (motion.dir === "left") {
-        motion.offX -= v * dt;
-        if (motion.offX < -span.x / 2) { motion.offX += span.x; snapToTargets(); }
-      } else if (motion.dir === "right") {
-        motion.offX += v * dt;
-        if (motion.offX > span.x / 2) { motion.offX -= span.x; snapToTargets(); }
-      } else if (motion.dir === "up") {
-        motion.offY += v * dt;
-        if (motion.offY > span.y / 2) { motion.offY -= span.y; snapToTargets(); }
-      } else if (motion.dir === "down") {
-        motion.offY -= v * dt;
-        if (motion.offY < -span.y / 2) { motion.offY += span.y; snapToTargets(); }
-      }
-    } else if (motion.dir === "none") {
-      motion.offX *= 0.92;
-      motion.offY *= 0.92;
+    // Letreiro LED: o fluxo avança e cada letra segue na fila atrás da anterior.
+    if (motion.dir !== "none" && currentText && streamMode) {
+      const axisVis = streamHorizontal ? visW : visH;
+      flowD += axisVis * (0.04 + motion.speed * 0.30) * dt;
+      computeCharAxis();
     }
 
     if (pointer.active) updateMouseWorld();
@@ -936,13 +1048,34 @@ function start(cfg) {
         const k = STIFF_MIN + (STIFF_MAX - STIFF_MIN) * u * u;
         c = 1.3 * Math.sqrt(k);
         const w = wobAmp * u; // continua "respirando" depois de formar as letras
-        const gx = tgt[i3] + motion.offX + Math.sin(clock * 1.7 + s * 60) * w;
-        const gy = tgt[i3 + 1] + motion.offY + Math.cos(clock * 1.3 + s * 80) * w;
+        let ox = 0, oy = 0;
+        if (streamMode && streamChar[i] >= 0) {
+          ox = charAxisX[streamChar[i]];
+          oy = charAxisY[streamChar[i]];
+          // Wrap da letra (salto fora da tela): a partícula teleporta junto,
+          // senão ela atravessaria a tela voando atrás do alvo.
+          const axisNow = streamHorizontal ? ox : oy;
+          const jump = axisNow - prevAxis[i];
+          if (Math.abs(jump) > streamCycle() / 2) {
+            if (streamHorizontal) x += jump; else y += jump;
+            pos[i3] = x; pos[i3 + 1] = y;
+          }
+          prevAxis[i] = axisNow;
+        }
+        const gx = tgt[i3] + ox + Math.sin(clock * 1.7 + s * 60) * w;
+        const gy = tgt[i3 + 1] + oy + Math.cos(clock * 1.3 + s * 80) * w;
         const gz = tgt[i3 + 2] + Math.sin(clock * 1.1 + s * 40) * w;
         ax = (gx - x) * k;
         ay = (gy - y) * k;
         az = (gz - z) * k;
         if (glow[i] < 1) { glow[i] += glowStep; if (glow[i] > 1) glow[i] = 1; }
+      } else if (currentText || pending) {
+        // Com texto: ambiente foge pra longe e pra trás, pra nunca tampar as letras
+        c = 2.2;
+        const away = 3.2;
+        ax = x * away + Math.sin(clock * 0.5 + s * 6.283) * A * 0.15;
+        ay = y * away + Math.cos(clock * 0.43 + s * 12.0) * A * 0.15;
+        az = (-visH * 0.9 - z) * 2.5;
       } else {
         // Nuvem: campo de fluxo suave + leve atração ao centro + giro
         c = AMB_DAMP;
@@ -976,6 +1109,11 @@ function start(cfg) {
       vel[i3 + 1] = vy;
       vel[i3 + 2] = vz;
     }
+
+    // Ambiente some (quase invisível) quando há texto; volta sem texto
+    const ambTarget = (currentText || pending) ? 0.04 : 1;
+    const ambU = material.uniforms.uAmbient;
+    ambU.value += (ambTarget - ambU.value) * Math.min(1, dt * 4);
 
     posAttr.needsUpdate = true;
     glowAttr.needsUpdate = true;

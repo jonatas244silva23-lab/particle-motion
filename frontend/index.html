@@ -24,19 +24,26 @@
 
   <p id="hint" class="hint">Mova o mouse ou toque na tela &middot; comece a digitar &middot; clique duas vezes para explodir</p>
 
+  <div class="color-picker" aria-label="Cor das partículas">
+    <button type="button" id="colorBtn" class="tool color-btn" aria-label="Escolher cor das partículas" aria-expanded="false" title="Cor das partículas"><span class="color-current"></span></button>
+    <div id="themes" class="themes" role="group" aria-label="Paleta de cores" hidden>
+      <div class="themes-row">
+        <button type="button" class="dot active" data-theme="gold" style="--dot:#ffcb5c" aria-label="Dourado" title="Dourado"></button>
+        <button type="button" class="dot" data-theme="purple" style="--dot:#b388ff" aria-label="Roxo" title="Roxo"></button>
+        <button type="button" class="dot" data-theme="crimson" style="--dot:#ff3355" aria-label="Vermelho" title="Vermelho"></button>
+        <button type="button" class="dot" data-theme="cyan" style="--dot:#33ddff" aria-label="Azul" title="Azul"></button>
+        <button type="button" class="dot" data-theme="green" style="--dot:#33ff99" aria-label="Verde" title="Verde"></button>
+      </div>
+      <label class="custom-color" title="Escolher qualquer cor">
+        <input type="color" id="customColor" value="#ffcb5c" aria-label="Escolher qualquer cor">
+        <span>Qualquer cor &#x1F3A8;</span>
+      </label>
+    </div>
+  </div>
+
   <nav class="tools" aria-label="Ferramentas">
     <button type="button" id="toolsToggle" class="tool tools-toggle" aria-label="Abrir ferramentas" aria-expanded="false" title="Ferramentas">&#x2726;</button>
     <div id="toolsPanel" class="tools-panel" aria-hidden="true">
-      <div class="color-picker">
-        <button type="button" id="colorBtn" class="tool color-btn" aria-label="Escolher cor das partículas" aria-expanded="false" title="Cor das partículas"><span class="color-current"></span></button>
-        <div id="themes" class="themes" role="group" aria-label="Cor das partículas" hidden>
-          <button type="button" class="dot active" data-theme="gold" style="--dot:#ffcb5c" aria-label="Dourado" title="Dourado"></button>
-          <button type="button" class="dot" data-theme="purple" style="--dot:#b388ff" aria-label="Roxo" title="Roxo"></button>
-          <button type="button" class="dot" data-theme="crimson" style="--dot:#ff3355" aria-label="Vermelho" title="Vermelho"></button>
-          <button type="button" class="dot" data-theme="cyan" style="--dot:#33ddff" aria-label="Azul" title="Azul"></button>
-          <button type="button" class="dot" data-theme="green" style="--dot:#33ff99" aria-label="Verde" title="Verde"></button>
-        </div>
-      </div>
       <button type="button" id="shot" class="tool" aria-label="Baixar imagem" title="Baixar imagem">&#x1F4F8;</button>
       <button type="button" id="record" class="tool" aria-label="Gravar vídeo" title="Gravar vídeo">&#x1F3A5;</button>
       <button type="button" id="share" class="tool" aria-label="Copiar link" title="Copiar link">&#x1F517;</button>
